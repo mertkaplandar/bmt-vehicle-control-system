@@ -26,6 +26,13 @@ static HMI_Stats_t  s_stats   = {0};
 static HMI_RxCallback_t s_rx_cb  = NULL;
 static void            *s_rx_ctx = NULL;
 
+static HMI_FrameConfig_t s_frame_cfg = {
+    .tx_header = HMI_TX_HEADER_CHAR,
+    .tx_footer = HMI_TX_FOOTER_CHAR,
+    .rx_header = HMI_RX_HEADER_CHAR,
+    .rx_footer = HMI_RX_FOOTER_CHAR
+};
+
 static uint32_t s_last_tx_tick = 0U;
 
 static hmi_parse_state_t s_parse_state = HMI_PARSE_WAIT_START;
@@ -158,7 +165,7 @@ static void prv_ProcessRxBytes(void)
     {
         uint8_t b = chunk[i];
 
-        if (b == '$')
+        if (b == (uint8_t)s_frame_cfg.rx_header)
         {
             s_rx_idx      = 0U;
             s_parse_state = HMI_PARSE_COLLECT;
@@ -167,7 +174,7 @@ static void prv_ProcessRxBytes(void)
 
         if (s_parse_state == HMI_PARSE_COLLECT)
         {
-            if (b == '>')
+            if (b == (uint8_t)s_frame_cfg.rx_footer)
             {
                 s_rx_line[s_rx_idx] = '\0';
                 prv_HandleRxLine(s_rx_line, s_rx_idx);
@@ -218,6 +225,31 @@ void HMI_Display_SetRxCallback(HMI_RxCallback_t cb, void *ctx)
     s_rx_ctx = ctx;
 }
 
+void HMI_Display_SetFrameConfig(const HMI_FrameConfig_t *cfg)
+{
+    if (cfg == NULL)
+    {
+        return;
+    }
+
+    if (cfg->tx_header != '\0')
+    {
+        s_frame_cfg.tx_header = cfg->tx_header;
+    }
+    if (cfg->tx_footer != '\0')
+    {
+        s_frame_cfg.tx_footer = cfg->tx_footer;
+    }
+    if (cfg->rx_header != '\0')
+    {
+        s_frame_cfg.rx_header = cfg->rx_header;
+    }
+    if (cfg->rx_footer != '\0')
+    {
+        s_frame_cfg.rx_footer = cfg->rx_footer;
+    }
+}
+
 void HMI_Display_SetTxData(const HMI_TxData_t *data)
 {
     if (data == NULL)
@@ -262,7 +294,7 @@ bool HMI_Display_SendNow(void)
         s_tx_data.insulation_res
     };
 
-    if (!prv_AppendChar(frame, sizeof(frame), &pos, '<'))
+    if (!prv_AppendChar(frame, sizeof(frame), &pos, s_frame_cfg.tx_header))
     {
         s_stats.tx_dropped++;
         return false;
@@ -280,7 +312,7 @@ bool HMI_Display_SendNow(void)
 
     char gear = (s_tx_data.gear != '\0') ? s_tx_data.gear : 'N';
     if (!prv_AppendChar(frame, sizeof(frame), &pos, gear) ||
-        !prv_AppendChar(frame, sizeof(frame), &pos, '>'))
+        !prv_AppendChar(frame, sizeof(frame), &pos, s_frame_cfg.tx_footer))
     {
         s_stats.tx_dropped++;
         return false;

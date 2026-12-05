@@ -9,6 +9,30 @@
 #define HMI_TX_PERIOD_MS 500U /* Saniyede 2 kez gonderim */
 #endif
 
+#ifndef HMI_TX_HEADER_CHAR
+#define HMI_TX_HEADER_CHAR '<'
+#endif
+
+#ifndef HMI_TX_FOOTER_CHAR
+#define HMI_TX_FOOTER_CHAR '>'
+#endif
+
+#ifndef HMI_RX_HEADER_CHAR
+#define HMI_RX_HEADER_CHAR '$'
+#endif
+
+#ifndef HMI_RX_FOOTER_CHAR
+#define HMI_RX_FOOTER_CHAR '>'
+#endif
+
+typedef struct
+{
+    char tx_header;
+    char tx_footer;
+    char rx_header;
+    char rx_footer;
+} HMI_FrameConfig_t;
+
 typedef struct
 {
     float speed;
@@ -41,6 +65,7 @@ typedef void (*HMI_RxCallback_t)(const HMI_RxData_t *rx_data, void *ctx);
 /* Baslatma ve callback kaydi */
 bool HMI_Display_Init(UART_HandleTypeDef *huart);
 void HMI_Display_SetRxCallback(HMI_RxCallback_t cb, void *ctx);
+void HMI_Display_SetFrameConfig(const HMI_FrameConfig_t *cfg);
 
 /* Veri guncelleme ve okuma */
 void HMI_Display_SetTxData(const HMI_TxData_t *data);
