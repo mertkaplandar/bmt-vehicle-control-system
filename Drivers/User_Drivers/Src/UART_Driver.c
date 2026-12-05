@@ -4,6 +4,21 @@
 
 /* ---------------- Dahili Yardımcılar ---------------- */
 
+static uint32_t prv_EnterCritical(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    return primask;
+}
+
+static void prv_ExitCritical(uint32_t primask)
+{
+    if (primask == 0U)
+    {
+        __enable_irq();
+    }
+}
+
 static void prv_SwRxPushByte(UartRaw_Handle_t *drv, uint8_t b)
 {
     uint16_t next = (uint16_t)((drv->sw_rx_head + 1U) % UART_RAW_SW_RX_SIZE);
@@ -66,13 +81,17 @@ static bool prv_StartRxDma(UartRaw_Handle_t *drv)
 
 static void prv_KickTx(UartRaw_Handle_t *drv)
 {
+    uint32_t pm = prv_EnterCritical();
+
     if (drv->tx_busy || drv->need_recover)
     {
+        prv_ExitCritical(pm);
         return;
     }
 
     if (drv->tx_head == drv->tx_tail)
     {
+        prv_ExitCritical(pm);
         return;
     }
 
@@ -80,17 +99,21 @@ static void prv_KickTx(UartRaw_Handle_t *drv)
     if (len == 0U || len > UART_RAW_TX_MAX_CHUNK)
     {
         drv->tx_tail = (uint8_t)((drv->tx_tail + 1U) % UART_RAW_TX_QUEUE_LEN);
+        prv_ExitCritical(pm);
         return;
     }
 
     memcpy(drv->tx_active_buf, drv->tx_queue[drv->tx_tail], len);
     drv->tx_tail = (uint8_t)((drv->tx_tail + 1U) % UART_RAW_TX_QUEUE_LEN);
     drv->tx_busy = true;
+    prv_ExitCritical(pm);
 
     if (HAL_UART_Transmit_DMA(drv->huart, drv->tx_active_buf, len) != HAL_OK)
     {
+        pm = prv_EnterCritical();
         drv->tx_busy = false;
         drv->need_recover = true;
+        prv_ExitCritical(pm);
     }
 }
 
@@ -201,10 +224,12 @@ bool UartRaw_Send(UartRaw_Handle_t *drv, const uint8_t *data, uint16_t len)
         return false;
     }
 
+    uint32_t pm = prv_EnterCritical();
     uint8_t next = (uint8_t)((drv->tx_head + 1U) % UART_RAW_TX_QUEUE_LEN);
     if (next == drv->tx_tail)
     {
         drv->stats.tx_dropped++;
+        prv_ExitCritical(pm);
         return false;
     }
 
@@ -212,6 +237,7 @@ bool UartRaw_Send(UartRaw_Handle_t *drv, const uint8_t *data, uint16_t len)
     drv->tx_sizes[drv->tx_head] = len;
     drv->tx_head = next;
     drv->stats.tx_enqueued++;
+    prv_ExitCritical(pm);
 
     prv_KickTx(drv);
     return true;
