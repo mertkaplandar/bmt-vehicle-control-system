@@ -28,10 +28,15 @@ typedef struct {
     volatile uint32_t tx_drop;
     volatile uint32_t error_count;
     volatile uint32_t bus_off_recoveries;
+    volatile uint32_t last_error_code;
+    volatile uint8_t  tec;
+    volatile uint8_t  rec;
 } can_stats_t;
 
 bool can_driver_init(CAN_HandleTypeDef *hcan);
+bool can_config_filter_std(uint8_t bank, uint16_t std_id, uint16_t mask, uint32_t fifo);
 bool can_send_frame(uint16_t std_id, const uint8_t *data, uint8_t dlc);
+bool can_send_rtr(uint16_t std_id, uint8_t dlc);
 bool can_receive_frame(can_frame_t *frame);
 void can_process_tx(void);
 uint16_t can_rx_available(void);

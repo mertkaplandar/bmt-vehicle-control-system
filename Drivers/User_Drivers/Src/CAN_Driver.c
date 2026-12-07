@@ -63,7 +63,7 @@ static bool tx_push_ring(const can_frame_t *frame)
     return true;
 }
 
-static bool tx_pop_ring(can_frame_t *frame)
+static bool tx_peek_ring(can_frame_t *frame)
 {
     uint32_t pm = enter_critical();
     if (s_tx_head == s_tx_tail) {
@@ -71,9 +71,17 @@ static bool tx_pop_ring(can_frame_t *frame)
         return false;
     }
     *frame = s_tx_ring[s_tx_tail];
-    s_tx_tail = next_idx(s_tx_tail, CAN_TX_RING_SIZE);
     exit_critical(pm);
     return true;
+}
+
+static void tx_consume_ring(void)
+{
+    uint32_t pm = enter_critical();
+    if (s_tx_head != s_tx_tail) {
+        s_tx_tail = next_idx(s_tx_tail, CAN_TX_RING_SIZE);
+    }
+    exit_critical(pm);
 }
 
 static bool transmit_hw_frame(const can_frame_t *frame)
@@ -110,27 +118,29 @@ static bool transmit_hw_frame(const can_frame_t *frame)
     return true;
 }
 
-/* Bloklamayan bus-off kurtarma adimi: donanim hazirsa INRQ/cikis islemini tamamlar */
+/* Bloklamayan bus-off kurtarma adimi: AutoBusOff donanimi toparladiginda bayragi temizler */
 static void service_bus_off_nonblocking(void)
 {
     if (s_hcan == NULL || !s_bus_off_pending) {
         return;
     }
 
-    if (!s_init_phase_active) {
-        s_hcan->Instance->MCR |= CAN_MCR_INRQ;
-        s_init_phase_active = true;
-        return;
-    }
-
-    if ((s_hcan->Instance->MSR & CAN_MSR_INAK) != 0U) {
-        s_hcan->Instance->MCR &= ~CAN_MCR_INRQ;
-        s_init_phase_active = false;
+    uint32_t esr = s_hcan->Instance->ESR;
+    if ((esr & CAN_ESR_BOFF) == 0U) {
         s_bus_off_pending = false;
+        s_init_phase_active = false;
+        HAL_CAN_ResetError(s_hcan);
 
         uint32_t pm = enter_critical();
         s_stats.bus_off_recoveries++;
         exit_critical(pm);
+        return;
+    }
+
+    /* AutoBusOff aktif olsa da donanim INRQ'da kaldiysa cikis sagla */
+    if (!s_init_phase_active && (s_hcan->Instance->MSR & CAN_MSR_INAK) != 0U) {
+        s_hcan->Instance->MCR &= ~CAN_MCR_INRQ;
+        s_init_phase_active = true;
     }
 }
 
@@ -211,37 +221,67 @@ bool can_driver_init(CAN_HandleTypeDef *hcan)
     return true;
 }
 
-bool can_send_frame(uint16_t std_id, const uint8_t *data, uint8_t dlc)
+static bool send_frame_internal(uint16_t std_id, const uint8_t *data, uint8_t dlc, uint8_t rtr)
 {
     if (s_hcan == NULL || dlc > 8U) {
         return false;
     }
-    if (dlc > 0U && data == NULL) {
+    if (dlc > 0U && rtr == CAN_RTR_DATA && data == NULL) {
         return false;
     }
 
     can_frame_t frame = {0};
     frame.std_id = (uint16_t)(std_id & 0x7FFU);
     frame.dlc = dlc;
-    frame.rtr = CAN_RTR_DATA;
+    frame.rtr = rtr;
     frame.timestamp = HAL_GetTick();
-    if (dlc > 0U) {
+    if (dlc > 0U && rtr == CAN_RTR_DATA) {
         memcpy(frame.data, data, dlc);
     }
 
     service_bus_off_nonblocking();
 
-    /* Kuyruk bossa, bus-off beklemesi yoksa ve mailbox musaitse aninda gonder */
     uint32_t pm = enter_critical();
     bool queue_empty = (s_tx_head == s_tx_tail);
-    exit_critical(pm);
-
     if (queue_empty && !s_bus_off_pending && transmit_hw_frame(&frame)) {
+        exit_critical(pm);
         return true;
     }
+    exit_critical(pm);
 
     /* Bloklamadan TX kuyruguna al; can_process_tx() veya TX kesmesi bosaltir */
     return tx_push_ring(&frame);
+}
+
+bool can_config_filter_std(uint8_t bank, uint16_t std_id, uint16_t mask, uint32_t fifo)
+{
+    if (s_hcan == NULL || bank >= 14U) {
+        return false;
+    }
+
+    CAN_FilterTypeDef filter = {0};
+    filter.FilterBank = bank;
+    filter.FilterMode = CAN_FILTERMODE_IDMASK;
+    filter.FilterScale = CAN_FILTERSCALE_32BIT;
+    filter.FilterIdHigh = (uint32_t)((std_id & 0x7FFU) << 5);
+    filter.FilterIdLow = 0x0000U;
+    filter.FilterMaskIdHigh = (uint32_t)((mask & 0x7FFU) << 5);
+    filter.FilterMaskIdLow = 0x0004U; /* Sadece Standard ID kabul et */
+    filter.FilterFIFOAssignment = (fifo == CAN_RX_FIFO1) ? CAN_RX_FIFO1 : CAN_RX_FIFO0;
+    filter.FilterActivation = ENABLE;
+    filter.SlaveStartFilterBank = 14U;
+
+    return (HAL_CAN_ConfigFilter(s_hcan, &filter) == HAL_OK);
+}
+
+bool can_send_frame(uint16_t std_id, const uint8_t *data, uint8_t dlc)
+{
+    return send_frame_internal(std_id, data, dlc, CAN_RTR_DATA);
+}
+
+bool can_send_rtr(uint16_t std_id, uint8_t dlc)
+{
+    return send_frame_internal(std_id, NULL, dlc, CAN_RTR_REMOTE);
 }
 
 bool can_receive_frame(can_frame_t *frame)
@@ -276,14 +316,14 @@ void can_process_tx(void)
 
     while (HAL_CAN_GetTxMailboxesFreeLevel(s_hcan) > 0U) {
         can_frame_t frame = {0};
-        if (!tx_pop_ring(&frame)) {
+        if (!tx_peek_ring(&frame)) {
             break;
         }
         if (!transmit_hw_frame(&frame)) {
-            /* Donanim kabul etmezse kuyruga geri koy ve beklemeden cik */
-            tx_push_ring(&frame);
+            /* Donanim kabul etmezse sirayi bozmadan kuyrukta birak ve cik */
             break;
         }
+        tx_consume_ring();
     }
 }
 
@@ -377,11 +417,16 @@ void can_driver_error_callback(CAN_HandleTypeDef *hcan)
         return;
     }
 
+    uint32_t esr = hcan->Instance->ESR;
+
     uint32_t pm = enter_critical();
     s_stats.error_count++;
+    s_stats.last_error_code = HAL_CAN_GetError(hcan);
+    s_stats.tec = (uint8_t)((esr & CAN_ESR_TEC_Msk) >> CAN_ESR_TEC_Pos);
+    s_stats.rec = (uint8_t)((esr & CAN_ESR_REC_Msk) >> CAN_ESR_REC_Pos);
     exit_critical(pm);
 
-    if ((hcan->Instance->ESR & CAN_ESR_BOFF) != 0U) {
+    if ((esr & CAN_ESR_BOFF) != 0U) {
         s_bus_off_pending = true;
     }
 }
