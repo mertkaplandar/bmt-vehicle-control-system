@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "HMI_Display.h"
+#include "CAN_Router.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -63,7 +64,28 @@ DMA_HandleTypeDef hdma_usart2_rx;
 DMA_HandleTypeDef hdma_usart2_tx;
 
 /* USER CODE BEGIN PV */
+static void motor_on_rx(uint8_t dev_idx, const can_frame_t *frame);
+static void motor_on_lost(uint8_t dev_idx);
+static void motor_on_recovered(uint8_t dev_idx);
 
+static const uint16_t motor_ids[] = { 0x201U, 0x202U };
+
+static volatile uint32_t motor_rx_count;
+static volatile uint8_t  motor_alive;
+
+static const CAN_Device_t router_devices[] =
+{
+  {
+    .name         = "Motor",
+    .ids          = motor_ids,
+    .id_count     = (uint8_t)(sizeof(motor_ids) / sizeof(motor_ids[0])),
+    .hb_index     = 0U,        /* 0x201 heartbeat */
+    .timeout_ms   = 500U,
+    .on_rx        = motor_on_rx,
+    .on_lost      = motor_on_lost,
+    .on_recovered = motor_on_recovered,
+  },
+};
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -141,6 +163,10 @@ int main(void)
   MX_I2C2_Init();
   /* USER CODE BEGIN 2 */
   HMI_Display_Init(&huart2);
+
+  /* CAN: driver 875 kbps + RX/TX kesmelerini kurar, sonra router cihaz tablosu */
+  (void)can_driver_init(&hcan1);
+  CAN_Router_Init(router_devices, (uint8_t)(sizeof(router_devices) / sizeof(router_devices[0])));
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -148,6 +174,7 @@ int main(void)
   while (1)
   {
     HMI_Display_Process();
+    CAN_Router_Process();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -851,6 +878,25 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+static void motor_on_rx(uint8_t dev_idx, const can_frame_t *frame)
+{
+  (void)dev_idx;
+  (void)frame;
+  motor_rx_count++;
+}
+
+static void motor_on_lost(uint8_t dev_idx)
+{
+  (void)dev_idx;
+  motor_alive = 0U;
+}
+
+static void motor_on_recovered(uint8_t dev_idx)
+{
+  (void)dev_idx;
+  motor_alive = 1U;
+}
+
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
   HMI_Display_TxCpltCallback(huart);
