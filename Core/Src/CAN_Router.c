@@ -14,9 +14,10 @@
  *   callbacks it invokes and all getters are not ISR-safe; do not call them
  *   from interrupt context.
  * - With timeout_ms == 0, or with an invalid hb_index (CAN_ROUTER_HB_NONE or
- *   out of range), liveness is not monitored: alive latches true on the first
- *   matching frame and on_lost never fires. CAN_Router_GetLastSeen() returns
- *   the tick of the last heartbeat frame (0 = never seen).
+ *   out of range), liveness is not monitored: alive never becomes true, so
+ *   CAN_Router_IsAlive() always returns false and on_lost never fires.
+ *   CAN_Router_GetLastSeen() returns the tick of the last heartbeat frame
+ *   (0 = never seen).
  * - RTR frames are dispatched like data frames and can refresh liveness, so
  *   handlers must inspect frame->rtr when that distinction matters.
  */
