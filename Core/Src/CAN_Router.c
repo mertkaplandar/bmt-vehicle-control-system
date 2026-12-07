@@ -1,6 +1,26 @@
 #include "CAN_Router.h"
 #include <string.h>
 
+/*
+ * CAN Router table and call context contract
+ *
+ * - The CAN_Device_t table and every ids[] array it points to must have static
+ *   lifetime. CAN_Router_Init() stores the pointer and never copies it, so the
+ *   caller must keep both reachable for as long as the router is in use.
+ * - IDs must be in 0x000..0x7FF. Larger values can never match on RX (the
+ *   driver masks the ID) and are rejected on TX by CAN_Router_Send() and
+ *   CAN_Router_SendRTR().
+ * - Router state and stats are main-loop only. CAN_Router_Process(), the
+ *   callbacks it invokes and all getters are not ISR-safe; do not call them
+ *   from interrupt context.
+ * - With timeout_ms == 0, or with an invalid hb_index (CAN_ROUTER_HB_NONE or
+ *   out of range), liveness is not monitored: alive latches true on the first
+ *   matching frame and on_lost never fires. CAN_Router_GetLastSeen() returns
+ *   the tick of the last heartbeat frame (0 = never seen).
+ * - RTR frames are dispatched like data frames and can refresh liveness, so
+ *   handlers must inspect frame->rtr when that distinction matters.
+ */
+
 typedef struct
 {
     uint32_t last_tick;
@@ -16,7 +36,8 @@ static CAN_Router_Stats_t  s_stats;
 /* Heartbeat, ancak gecerli bir id listesi ve hb_index varsa etkindir. */
 static bool prv_hb_enabled(const CAN_Device_t *dev)
 {
-    return (dev->ids != NULL) && (dev->id_count != 0U) && (dev->hb_index < dev->id_count);
+    return (dev->ids != NULL) && (dev->id_count != 0U) &&
+           (dev->hb_index != CAN_ROUTER_HB_NONE) && (dev->hb_index < dev->id_count);
 }
 
 void CAN_Router_Init(const CAN_Device_t *devices, uint8_t count)
@@ -49,7 +70,6 @@ static void prv_dispatch(const can_frame_t *frame, uint32_t now)
         const CAN_Device_t *dev = &s_devices[i];
         can_dev_state_t *st = &s_state[i];
         bool matched = false;
-        uint8_t match_idx = 0U;
 
         if (dev->ids == NULL)
         {
@@ -61,7 +81,6 @@ static void prv_dispatch(const can_frame_t *frame, uint32_t now)
             if (frame->std_id == dev->ids[j])
             {
                 matched = true;
-                match_idx = j;
                 any = true;
                 break;
             }
@@ -72,6 +91,10 @@ static void prv_dispatch(const can_frame_t *frame, uint32_t now)
             continue;
         }
 
+        /* Heartbeat is keyed on the matched value, not on the match index, so a
+         * duplicate heartbeat ID in ids[] still refreshes liveness. */
+        bool hb_hit = prv_hb_enabled(dev) && (frame->std_id == dev->ids[dev->hb_index]);
+
         bool was_alive = st->alive;
         bool was_seen = st->seen;
 
@@ -80,7 +103,7 @@ static void prv_dispatch(const can_frame_t *frame, uint32_t now)
             dev->on_rx(i, frame);
         }
 
-        if (prv_hb_enabled(dev) && (match_idx == dev->hb_index))
+        if (hb_hit)
         {
             st->last_tick = now;
             st->seen = true;
@@ -143,11 +166,21 @@ void CAN_Router_Process(void)
 
 bool CAN_Router_Send(uint16_t id, const uint8_t *data, uint8_t dlc)
 {
+    if (id > 0x7FFU)
+    {
+        return false;
+    }
+
     return can_send_frame(id, data, dlc);
 }
 
 bool CAN_Router_SendRTR(uint16_t id, uint8_t dlc)
 {
+    if (id > 0x7FFU)
+    {
+        return false;
+    }
+
     return can_send_rtr(id, dlc);
 }
 
