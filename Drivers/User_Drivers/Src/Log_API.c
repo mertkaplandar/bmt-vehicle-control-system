@@ -1,0 +1,44 @@
+#include "Log_API.h"
+#include "fatfs.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+static FIL *g_log_file = NULL;
+
+bool Log_Init(void) {
+    FRESULT fr = f_mount(&USERFatFS, USERPath, 1);
+    if (fr != FR_OK) return false;
+    fr = f_open(&USERFile, "log.txt", FA_OPEN_APPEND | FA_WRITE);
+    if (fr != FR_OK) return false;
+    g_log_file = &USERFile;
+    return true;
+}
+
+bool Log_Write(const char *fmt, ...) {
+    if (!g_log_file) return false;
+    char buf[256];
+    va_list args;
+    va_start(args, fmt);
+    int len = vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    if (len <= 0 || len >= (int)sizeof(buf)) return false;
+    // Append newline if not present
+    if (buf[len-1] != '\n') {
+        buf[len++] = '\n';
+        buf[len] = '\0';
+    }
+    UINT bw;
+    FRESULT fr = f_write(g_log_file, buf, len, &bw);
+    if (fr != FR_OK || bw != (UINT)len) return false;
+    fr = f_sync(g_log_file);
+    return fr == FR_OK;
+}
+
+bool Log_Close(void) {
+    if (!g_log_file) return true;
+    FRESULT fr = f_close(g_log_file);
+    g_log_file = NULL;
+    f_mount(NULL, USERPath, 0);
+    return fr == FR_OK;
+}
