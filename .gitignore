@@ -1,3 +1,30 @@
+# IDE & build artifacts
 /.settings/
 /Debug/
+/Release/
+/.metadata/
+.cproject
+.mxproject
+
+# CubeMX generated (regenerated from .ioc)
+/Middlewares/
+/FATFS/App/fatfs.h
+/FATFS/Target/ffconf.h
+/FATFS/Target/user_diskio.h
+
+# Build output
+*.o
+*.d
+*.su
+*.elf
+*.map
+*.list
+*.hex
+*.bin
+
+# Local workspace
 /.superpowers/
+/docs/superpowers/
+
+# Log files
+*.log
