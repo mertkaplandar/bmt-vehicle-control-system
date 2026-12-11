@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "fatfs.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -163,6 +164,7 @@ int main(void)
   MX_USART3_UART_Init();
   MX_USART6_UART_Init();
   MX_I2C2_Init();
+  MX_FATFS_Init();
   /* USER CODE BEGIN 2 */
   HMI_Display_Init(&huart2);
 
@@ -855,9 +857,6 @@ static void MX_GPIO_Init(void)
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOD, LORA_AUX_Pin|LORA_M0_Pin|LORA_M1_Pin, GPIO_PIN_RESET);
 
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(SPI3_CS_Pin_GPIO_Port, SPI3_CS_Pin_Pin, GPIO_PIN_SET);
-
   /*Configure GPIO pins : USER_LED_2_Pin USER_LED_3_Pin USER_LED_4_Pin USER_BUTTON_1_Pin
                            USER_BUTTON_2_Pin RELAY_1_Pin RELAY_2_Pin RELAY_3_Pin
                            USER_LED_1_Pin */
@@ -882,13 +881,6 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : SPI3_CS_Pin_Pin */
-  GPIO_InitStruct.Pin = SPI3_CS_Pin_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-  HAL_GPIO_Init(SPI3_CS_Pin_GPIO_Port, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
