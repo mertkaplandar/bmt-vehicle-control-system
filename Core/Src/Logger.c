@@ -1,4 +1,4 @@
-#include "Log_API.h"
+#include "Logger.h"
 #include "fatfs.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -6,7 +6,7 @@
 
 static FIL *g_log_file = NULL;
 
-bool Log_Init(void) {
+bool Logger_Init(void) {
     FRESULT fr = f_mount(&USERFatFS, USERPath, 1);
     if (fr != FR_OK) return false;
     fr = f_open(&USERFile, "log.txt", FA_OPEN_APPEND | FA_WRITE);
@@ -15,7 +15,7 @@ bool Log_Init(void) {
     return true;
 }
 
-bool Log_Write(const char *fmt, ...) {
+bool Logger_Write(const char *fmt, ...) {
     if (!g_log_file) return false;
     char buf[256];
     va_list args;
@@ -35,7 +35,7 @@ bool Log_Write(const char *fmt, ...) {
     return fr == FR_OK;
 }
 
-bool Log_Close(void) {
+bool Logger_Close(void) {
     if (!g_log_file) return true;
     FRESULT fr = f_close(g_log_file);
     g_log_file = NULL;
