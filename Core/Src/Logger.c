@@ -6,10 +6,33 @@
 
 static FIL *g_log_file = NULL;
 
+static uint16_t prv_FindNextLogNumber(void) {
+    uint16_t max_num = 0;
+    FILINFO fno;
+    DIR dir;
+    FRESULT fr = f_opendir(&dir, "");
+    if (fr != FR_OK) return 1;
+    while (1) {
+        fr = f_readdir(&dir, &fno);
+        if (fr != FR_OK || fno.fname[0] == 0) break;
+        // Check for pattern "log_XX.txt"
+        if (strlen(fno.fname) == 10 && strncmp(fno.fname, "log_", 4) == 0 && strcmp(fno.fname + 6, ".txt") == 0) {
+            char num_str[3] = { fno.fname[4], fno.fname[5], 0 };
+            uint16_t num = (uint16_t)atoi(num_str);
+            if (num > max_num) max_num = num;
+        }
+    }
+    f_closedir(&dir);
+    return max_num + 1;
+}
+
 bool Logger_Init(void) {
     FRESULT fr = f_mount(&USERFatFS, USERPath, 1);
     if (fr != FR_OK) return false;
-    fr = f_open(&USERFile, "log.txt", FA_OPEN_APPEND | FA_WRITE);
+    uint16_t next = prv_FindNextLogNumber();
+    char filename[13];
+    snprintf(filename, sizeof(filename), "log_%02u.txt", next);
+    fr = f_open(&USERFile, filename, FA_CREATE_ALWAYS | FA_WRITE);
     if (fr != FR_OK) return false;
     g_log_file = &USERFile;
     return true;
