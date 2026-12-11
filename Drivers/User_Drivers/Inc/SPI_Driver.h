@@ -45,6 +45,9 @@ typedef struct
 struct SpiRaw_Handle;
 typedef void (*SpiRaw_DoneCb_t)(struct SpiRaw_Handle *drv, bool ok);
 
+/* Bir SPI örneği tek handle'a aittir: aynı hspi'yi başka kod sürmemeli
+ * (abort/kurtarma o örneğin DMA'sını kapatır). */
+
 typedef struct SpiRaw_Handle
 {
     SPI_HandleTypeDef *hspi;
@@ -67,12 +70,17 @@ bool SpiRaw_Init(SpiRaw_Handle_t *drv, SPI_HandleTypeDef *hspi,
                  GPIO_TypeDef *cs_port, uint16_t cs_pin);
 void SpiRaw_DeInit(SpiRaw_Handle_t *drv);
 void SpiRaw_Process(SpiRaw_Handle_t *drv);
+/* Abort DMA abort işlemi nedeniyle bloklayabilir (tipik birkaç µs, en kötü ~25 ms);
+ * ana döngüden çağır, kesme içinden çağırma. */
 void SpiRaw_Abort(SpiRaw_Handle_t *drv, bool invoke_cb);
 
-/* Bloklamayan iş başlatma; sonuç done_cb ile bildirilir (ISR bağlamı).
+/* Bloklamayan iş başlatma; sonuç done_cb ile bildirilir.
+ * done_cb bağlamı: normalde DMA kesmesi, timeout'ta SpiRaw_Process() içinden ana döngü.
+ * Callback içinden yeni iş başlatmak güvenlidir; içinde uzun/bloklayan iş yapılmaz.
  * NOT: tx/rx tamponları done_cb çalışana kadar geçerli kalmalı (stack tamponu kullanma).
- * NOT: SPI_RAW_XFER_RX modunda HAL, MOSI hattını sürmez; SD veri okumasında MOSI'nin
- *      0xFF kalması gerekiyorsa TransmitReceiveAsync + 0xFF tamponu kullan. */
+ * NOT: 2LINES master yapılandırmasında ReceiveAsync reddedilir; HAL, MOSI'ye rx tamponunun
+ *      içeriğini yollar (stm32f4xx_hal_spi.c:1770-1778). SD okuması için TransmitReceiveAsync
+ *      + 0xFF tamponu kullan. */
 bool SpiRaw_TransmitReceiveAsync(SpiRaw_Handle_t *drv, const uint8_t *tx, uint8_t *rx,
                                  uint16_t len, SpiRaw_DoneCb_t cb);
 bool SpiRaw_TransmitAsync(SpiRaw_Handle_t *drv, const uint8_t *tx,

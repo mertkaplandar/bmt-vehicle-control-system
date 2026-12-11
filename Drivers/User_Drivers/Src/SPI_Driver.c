@@ -53,12 +53,28 @@ static bool prv_IsValidPrescaler(uint32_t prescaler)
     }
 }
 
+/* HAL, DMA başlatma hatasında hspi->State'i BUSY bırakır (stm32f4xx_hal_spi.c:1945-1974)
+ * ve RX akışını açık bırakabilir. Abort, iki DMA'yı ve SPI'yı kapatıp READY'ye döndürür. */
+static bool prv_BusRecover(SpiRaw_Handle_t *drv)
+{
+    HAL_StatusTypeDef st = HAL_SPI_Abort(drv->hspi);
+    __HAL_SPI_CLEAR_OVRFLAG(drv->hspi);
+    return (st == HAL_OK) && (drv->hspi->State == HAL_SPI_STATE_READY);
+}
+
 static bool prv_StartJob(SpiRaw_Handle_t *drv, SpiRaw_XferMode_t mode,
                          const uint8_t *tx, uint8_t *rx, uint16_t len,
                          SpiRaw_DoneCb_t cb)
 {
     if (drv == NULL || drv->hspi == NULL)
     {
+        return false;
+    }
+
+    /* Handle'a DMA bağlı olmalı; HAL'ın assert'i kapalıyken NULL DMA hard-fault olur. */
+    if (drv->hspi->hdmatx == NULL || drv->hspi->hdmarx == NULL)
+    {
+        drv->stats.invalid_args++;
         return false;
     }
 
@@ -70,6 +86,17 @@ static bool prv_StartJob(SpiRaw_Handle_t *drv, SpiRaw_XferMode_t mode,
 
     if (((mode == SPI_RAW_XFER_TX || mode == SPI_RAW_XFER_TXRX) && (tx == NULL)) ||
         ((mode == SPI_RAW_XFER_RX || mode == SPI_RAW_XFER_TXRX) && (rx == NULL)))
+    {
+        drv->stats.invalid_args++;
+        return false;
+    }
+
+    /* 2LINES master RX'te HAL, MOSI'ye rx tamponunun içeriğini yollar
+     * (stm32f4xx_hal_spi.c:1770-1778). Sessiz bozulma yerine reddet;
+     * bunun yerine TransmitReceiveAsync + 0xFF tamponu kullanılır. */
+    if (mode == SPI_RAW_XFER_RX &&
+        drv->hspi->Init.Direction == SPI_DIRECTION_2LINES &&
+        drv->hspi->Init.Mode == SPI_MODE_MASTER)
     {
         drv->stats.invalid_args++;
         return false;
@@ -116,9 +143,12 @@ static bool prv_StartJob(SpiRaw_Handle_t *drv, SpiRaw_XferMode_t mode,
 
     if (hst != HAL_OK)
     {
+        /* HAL durumu BUSY bırakmış olabilir; bus kurtarılmadan IDLE'a dönülmez. */
+        bool recovered = prv_BusRecover(drv);
+
         pm = prv_EnterCritical();
         drv->done_cb = NULL;
-        drv->state   = SPI_RAW_IDLE;
+        drv->state   = recovered ? SPI_RAW_IDLE : SPI_RAW_FAULT;
         drv->stats.errors++;
         prv_ExitCritical(pm);
 
@@ -195,7 +225,10 @@ void SpiRaw_DeInit(SpiRaw_Handle_t *drv)
     }
 
     SpiRaw_Abort(drv, false);
-    prv_CsHigh(drv);
+    if (drv->cs_mode == SPI_RAW_CS_AUTO)
+    {
+        prv_CsHigh(drv);
+    }
     drv->state = SPI_RAW_IDLE;
 }
 
@@ -220,13 +253,29 @@ void SpiRaw_Abort(SpiRaw_Handle_t *drv, bool invoke_cb)
         return;
     }
 
-    (void)HAL_SPI_Abort(drv->hspi);
-    __HAL_SPI_CLEAR_OVRFLAG(drv->hspi);
-
+    /* Durum ve callback, abort sürerken gelen tamamlanma kesmesine karşı
+     * tek adımda kapatılır; aksi halde eski iş iki kez raporlanabilir. */
+    uint32_t pm = prv_EnterCritical();
     SpiRaw_DoneCb_t cb = drv->done_cb;
+    bool was_busy = (drv->state == SPI_RAW_BUSY);
+
     drv->done_cb = NULL;
     drv->state   = SPI_RAW_IDLE;
-    drv->stats.recoveries++;
+    prv_ExitCritical(pm);
+
+    bool ok = prv_BusRecover(drv);
+
+    pm = prv_EnterCritical();
+    drv->state = ok ? SPI_RAW_IDLE : SPI_RAW_FAULT;
+    if (was_busy)
+    {
+        drv->stats.recoveries++;
+    }
+    if (!ok)
+    {
+        drv->stats.errors++;
+    }
+    prv_ExitCritical(pm);
 
     if (drv->cs_mode == SPI_RAW_CS_AUTO)
     {
@@ -270,9 +319,13 @@ bool SpiRaw_SetPrescaler(SpiRaw_Handle_t *drv, uint32_t prescaler)
         return false;
     }
 
-    /* İş sürerken HAL_SPI_Init DMA'yı bozar (sürücü veya HAL tarafı). */
+    /* İş sürerken veya HAL meşgulken HAL_SPI_Init DMA'yı bozar; kontrol ve
+     * yeniden init tek kritik bölgede, araya iş girmesin. */
+    uint32_t pm = prv_EnterCritical();
+
     if (drv->state != SPI_RAW_IDLE || drv->hspi->State != HAL_SPI_STATE_READY)
     {
+        prv_ExitCritical(pm);
         return false;
     }
 
@@ -280,10 +333,12 @@ bool SpiRaw_SetPrescaler(SpiRaw_Handle_t *drv, uint32_t prescaler)
 
     if (HAL_SPI_Init(drv->hspi) != HAL_OK)
     {
+        prv_ExitCritical(pm);
         drv->stats.errors++;
         return false;
     }
 
+    prv_ExitCritical(pm);
     return true;
 }
 
