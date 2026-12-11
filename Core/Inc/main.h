@@ -53,7 +53,7 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
-
+extern SPI_HandleTypeDef hspi3;
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
@@ -81,13 +81,12 @@ void Error_Handler(void);
 #define LORA_M0_GPIO_Port GPIOD
 #define LORA_M1_Pin GPIO_PIN_12
 #define LORA_M1_GPIO_Port GPIOD
-#define SPI3_CS_Pin_Pin GPIO_PIN_15
-#define SPI3_CS_Pin_GPIO_Port GPIOA
 #define USER_LED_1_Pin GPIO_PIN_1
 #define USER_LED_1_GPIO_Port GPIOE
 
 /* USER CODE BEGIN Private defines */
-
+#define SD_CS_Pin GPIO_PIN_15
+#define SD_CS_GPIO_Port GPIOA
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus
