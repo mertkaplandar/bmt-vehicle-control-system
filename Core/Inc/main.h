@@ -81,6 +81,8 @@ void Error_Handler(void);
 #define LORA_M0_GPIO_Port GPIOD
 #define LORA_M1_Pin GPIO_PIN_12
 #define LORA_M1_GPIO_Port GPIOD
+#define SPI3_CS_Pin_Pin GPIO_PIN_15
+#define SPI3_CS_Pin_GPIO_Port GPIOA
 #define USER_LED_1_Pin GPIO_PIN_1
 #define USER_LED_1_GPIO_Port GPIOE
 
