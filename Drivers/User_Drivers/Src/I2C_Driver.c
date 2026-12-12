@@ -1008,13 +1008,202 @@ bool I2C_Drv_Slave_Transmit(I2C_DrvHandle_t *drv, const uint8_t *data, uint16_t 
 #if I2C_DRV_USE_DMA
 void I2C_Drv_DMA_RX_IRQHandler(I2C_DrvHandle_t *drv)
 {
-    (void)drv;
-    /* DMA RX IRQ handling - to be implemented if DMA is enabled */
+    if (drv == NULL || drv->hi2c == NULL || drv->hi2c->hdmarx == NULL)
+    {
+        return;
+    }
+    HAL_DMA_IRQHandler(drv->hi2c->hdmarx);
 }
 
 void I2C_Drv_DMA_TX_IRQHandler(I2C_DrvHandle_t *drv)
 {
-    (void)drv;
-    /* DMA TX IRQ handling - to be implemented if DMA is enabled */
+    if (drv == NULL || drv->hi2c == NULL || drv->hi2c->hdmatx == NULL)
+    {
+        return;
+    }
+    HAL_DMA_IRQHandler(drv->hi2c->hdmatx);
 }
-#endif
+
+/* DMA RX complete callback - called by HAL when circular DMA RX transfer completes */
+void HAL_I2CEx_MasterRxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    /* Not used in this implementation - using standard HAL callbacks instead */
+    (void)hi2c;
+}
+
+/* DMA RX half-complete callback - for circular buffer management */
+void HAL_I2CEx_MasterRxHalfCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    /* Not used in this implementation */
+    (void)hi2c;
+}
+
+/* Override for master RX completion when using DMA circular mode */
+void HAL_I2C_MasterRxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL)
+    {
+        return;
+    }
+
+    /* For DMA circular mode, compute how many bytes were received */
+    if (drv->hi2c->hdmarx != NULL)
+    {
+        uint32_t ndtr = drv->hi2c->hdmarx->Instance->NDTR;
+        uint16_t current_idx = (uint16_t)(I2C_DRV_RX_RING_SIZE - ndtr);
+        uint16_t received = 0;
+
+        if (current_idx >= drv->dma_last_idx)
+        {
+            received = current_idx - drv->dma_last_idx;
+        }
+        else
+        {
+            received = I2C_DRV_RX_RING_SIZE - drv->dma_last_idx + current_idx;
+        }
+
+        if (received > 0)
+        {
+            uint32_t pm = prv_EnterCritical();
+            drv->rx_head = current_idx;
+            drv->stats.rx_bytes += received;
+            drv->tx_busy = false;
+            drv->dma_last_idx = current_idx;
+            prv_ExitCritical(pm);
+
+            /* Dequeue completed transfer */
+            if (!prv_MqIsEmpty(drv))
+            {
+                I2C_MasterXfer_t *xfer = &drv->mq[drv->mq_tail];
+                drv->mq_tail = prv_MqNext(drv->mq_tail);
+                if (xfer->callback != NULL)
+                {
+                    xfer->callback(true, xfer->cb_arg);
+                }
+            }
+        }
+    }
+    else
+    {
+        /* Fallback to IT mode handling */
+        prv_MasterRxComplete(hi2c);
+    }
+}
+
+/* Override for master TX completion when using DMA */
+void HAL_I2C_MasterTxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL)
+    {
+        return;
+    }
+
+    if (drv->hi2c->hdmatx != NULL)
+    {
+        uint32_t pm = prv_EnterCritical();
+        if (!prv_MqIsEmpty(drv))
+        {
+            I2C_MasterXfer_t *xfer = &drv->mq[drv->mq_tail];
+            drv->stats.tx_bytes += xfer->tx_len;
+            drv->tx_busy = false;
+            drv->mq_tail = prv_MqNext(drv->mq_tail);
+            prv_ExitCritical(pm);
+
+            if (xfer->callback != NULL)
+            {
+                xfer->callback(true, xfer->cb_arg);
+            }
+        }
+        else
+        {
+            drv->tx_busy = false;
+            prv_ExitCritical(pm);
+        }
+    }
+    else
+    {
+        /* Fallback to IT mode handling */
+        prv_MasterTxComplete(hi2c);
+    }
+}
+
+/* Override for Mem RX completion when using DMA */
+void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    HAL_I2C_MasterRxCpltCallback(hi2c);
+}
+
+/* Override for Mem TX completion when using DMA */
+void HAL_I2C_MemTxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    HAL_I2C_MasterTxCpltCallback(hi2c);
+}
+
+/* Slave DMA callbacks */
+void HAL_I2C_SlaveTxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL || !drv->is_slave_mode || drv->slave_cb == NULL)
+    {
+        return;
+    }
+
+    if (drv->hi2c->hdmatx != NULL)
+    {
+        drv->slave_cb(I2C_EV_TX_DONE, NULL, 0, drv->slave_cb_arg);
+    }
+    else
+    {
+        /* Already handled in non-DMA version */
+    }
+}
+
+void HAL_I2C_SlaveRxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL || !drv->is_slave_mode || drv->slave_cb == NULL)
+    {
+        return;
+    }
+
+    if (drv->hi2c->hdmarx != NULL)
+    {
+        uint32_t ndtr = drv->hi2c->hdmarx->Instance->NDTR;
+        uint16_t current_idx = (uint16_t)(I2C_DRV_RX_RING_SIZE - ndtr);
+        uint16_t received = 0;
+
+        if (current_idx >= drv->dma_last_idx)
+        {
+            received = current_idx - drv->dma_last_idx;
+        }
+        else
+        {
+            received = I2C_DRV_RX_RING_SIZE - drv->dma_last_idx + current_idx;
+        }
+
+        if (received > 0)
+        {
+            uint32_t pm = prv_EnterCritical();
+            drv->rx_head = current_idx;
+            drv->stats.rx_bytes += received;
+            drv->dma_last_idx = current_idx;
+            prv_ExitCritical(pm);
+
+            drv->slave_cb(I2C_EV_RX_DONE, &drv->rx_ring[drv->rx_tail], received, drv->slave_cb_arg);
+        }
+
+        /* Restart receive if still in slave mode */
+        if (drv->is_slave_mode)
+        {
+            prv_StartSlaveRx(drv);
+        }
+    }
+    else
+    {
+        /* Already handled in non-DMA version */
+    }
+}
+
+#endif /* I2C_DRV_USE_DMA */
