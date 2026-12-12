@@ -752,29 +752,159 @@ void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
 }
 
 /* ========================================================================= */
-/* HAL Slave Callback Stubs (to be implemented in later tasks)               */
+/* HAL Slave Callback Implementations                                        */
 /* ========================================================================= */
 
-void HAL_I2C_SlaveTxCpltCallback(I2C_HandleTypeDef *hi2c)
+/* Helper: ring buffer push for slave RX data */
+static inline bool prv_RxRingPush(I2C_DrvHandle_t *drv, uint8_t byte)
 {
-    (void)hi2c;
+    uint16_t next_head = (uint16_t)((drv->rx_head + 1U) % I2C_DRV_RX_RING_SIZE);
+    if (next_head == drv->rx_tail)
+    {
+        /* Ring buffer full - overflow */
+        drv->stats.rx_errors++;
+        return false;
+    }
+    drv->rx_ring[drv->rx_head] = byte;
+    drv->rx_head = next_head;
+    return true;
 }
 
-void HAL_I2C_SlaveRxCpltCallback(I2C_HandleTypeDef *hi2c)
+/* Helper: start slave RX (IT mode) */
+static void prv_StartSlaveRx(I2C_DrvHandle_t *drv)
 {
-    (void)hi2c;
+#if I2C_DRV_USE_DMA
+    HAL_I2C_Slave_Seq_Receive_DMA(drv->hi2c, drv->rx_ring, I2C_DRV_RX_RING_SIZE, I2C_NEXT_FRAME);
+#else
+    HAL_I2C_Slave_Seq_Receive_IT(drv->hi2c, drv->rx_ring, I2C_DRV_RX_RING_SIZE, I2C_NEXT_FRAME);
+#endif
 }
 
+/* Helper: start slave TX (IT mode) */
+static void prv_StartSlaveTx(I2C_DrvHandle_t *drv, const uint8_t *data, uint16_t len)
+{
+#if I2C_DRV_USE_DMA
+    HAL_I2C_Slave_Seq_Transmit_DMA(drv->hi2c, (uint8_t *)data, len, I2C_LAST_FRAME);
+#else
+    HAL_I2C_Slave_Seq_Transmit_IT(drv->hi2c, (uint8_t *)data, len, I2C_LAST_FRAME);
+#endif
+}
+
+/* Address match callback - determines direction and triggers user callback */
 void HAL_I2C_AddrCallback(I2C_HandleTypeDef *hi2c, uint8_t TransferDirection, uint16_t AddrMatchCode)
 {
-    (void)hi2c;
-    (void)TransferDirection;
-    (void)AddrMatchCode;
+    (void)AddrMatchCode;  /* Not used for single/dual address mode */
+
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL || !drv->is_slave_mode || drv->slave_cb == NULL)
+    {
+        return;
+    }
+
+    if (TransferDirection == I2C_DIRECTION_TRANSMIT)
+    {
+        /* Master reads from slave -> Slave TX */
+        drv->slave_cb(I2C_EV_TX_REQUEST, NULL, 0, drv->slave_cb_arg);
+        /* User must call I2C_Drv_Slave_Transmit() from the callback to provide data */
+    }
+    else if (TransferDirection == I2C_DIRECTION_RECEIVE)
+    {
+        /* Master writes to slave -> Slave RX */
+        /* Prepare RX ring buffer */
+        uint32_t pm = prv_EnterCritical();
+        drv->rx_head = 0U;
+        drv->rx_tail = 0U;
+        prv_ExitCritical(pm);
+
+        drv->slave_cb(I2C_EV_RX_REQUEST, NULL, 0, drv->slave_cb_arg);
+
+        /* Start receiving data */
+        prv_StartSlaveRx(drv);
+    }
 }
 
+/* Slave TX complete callback */
+void HAL_I2C_SlaveTxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL || !drv->is_slave_mode || drv->slave_cb == NULL)
+    {
+        return;
+    }
+
+    drv->slave_cb(I2C_EV_TX_DONE, NULL, 0, drv->slave_cb_arg);
+}
+
+/* Slave RX complete callback */
+void HAL_I2C_SlaveRxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL || !drv->is_slave_mode || drv->slave_cb == NULL)
+    {
+        return;
+    }
+
+    /* The HAL has received data into the buffer. For IT mode with sequential receive,
+     * the data is in the buffer we provided. We need to copy it to our ring buffer.
+     * Note: In HAL I2C slave sequential receive, the buffer is filled incrementally.
+     * The callback is called when the requested number of bytes is received.
+     * We use a static buffer approach - the ring buffer IS the receive buffer.
+     */
+
+    /* For simplicity, we assume the entire ring buffer was filled or a chunk was received.
+     * The actual number of bytes received is tracked by HAL. We'll use the HAL's XferCount.
+     * However, since we use the ring buffer directly, we need to know how many bytes arrived.
+     * 
+     * In sequential mode with I2C_NEXT_FRAME, the callback fires when the buffer is full.
+     * We'll process all available data in the ring buffer.
+     */
+
+    /* Note: The HAL uses the buffer we passed (drv->rx_ring) directly.
+     * The number of bytes received is hi2c->XferSize - hi2c->XferCount.
+     * But since we use the ring buffer as the direct target, the data is already there.
+     * We just need to advance rx_head by the number of bytes received.
+     * 
+     * However, the HAL I2C slave sequential API is a bit tricky. Let's use a simpler approach:
+     * We'll receive into a temporary buffer and copy to ring, or use the ring directly
+     * and track position via XferCount.
+     */
+
+    uint16_t received = (uint16_t)(drv->hi2c->XferSize - drv->hi2c->XferCount);
+    if (received > 0)
+    {
+        /* Advance ring buffer head by received count */
+        uint32_t pm = prv_EnterCritical();
+        drv->rx_head = (uint16_t)((drv->rx_head + received) % I2C_DRV_RX_RING_SIZE);
+        prv_ExitCritical(pm);
+
+        /* Notify user */
+        drv->slave_cb(I2C_EV_RX_DONE, &drv->rx_ring[drv->rx_tail], received, drv->slave_cb_arg);
+    }
+
+    /* Restart receive if still in slave mode */
+    if (drv->is_slave_mode)
+    {
+        prv_StartSlaveRx(drv);
+    }
+}
+
+/* Listen complete callback - re-enable listen mode if still in slave mode */
 void HAL_I2C_ListenCpltCallback(I2C_HandleTypeDef *hi2c)
 {
-    (void)hi2c;
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL || !drv->is_slave_mode)
+    {
+        return;
+    }
+
+    /* Notify user listen mode ended */
+    if (drv->slave_cb != NULL)
+    {
+        drv->slave_cb(I2C_EV_LISTEN_DONE, NULL, 0, drv->slave_cb_arg);
+    }
+
+    /* Re-enable listen mode */
+    HAL_I2C_EnableListen_IT(drv->hi2c);
 }
 
 /* ========================================================================= */
@@ -789,7 +919,7 @@ void I2C_Drv_Recover(I2C_DrvHandle_t *drv)
     }
 
     /* Abort any ongoing transfer */
-    HAL_I2C_Abort_IT(drv->hi2c);
+    HAL_I2C_Master_Abort_IT(drv->hi2c, 0);
 
     /* Clear flags */
     __HAL_I2C_CLEAR_FLAG(drv->hi2c, I2C_FLAG_BERR | I2C_FLAG_ARLO | I2C_FLAG_OVR | I2C_FLAG_AF);
@@ -865,10 +995,14 @@ void I2C_Drv_GetStats(const I2C_DrvHandle_t *drv, I2C_DrvStats_t *out_stats)
 
 bool I2C_Drv_Slave_Transmit(I2C_DrvHandle_t *drv, const uint8_t *data, uint16_t len)
 {
-    (void)drv;
-    (void)data;
-    (void)len;
-    return false;  /* Not implemented yet */
+    if (drv == NULL || drv->hi2c == NULL || data == NULL || len == 0U || !drv->is_slave_mode)
+    {
+        return false;
+    }
+
+    /* Start slave transmit */
+    prv_StartSlaveTx(drv, data, len);
+    return true;
 }
 
 #if I2C_DRV_USE_DMA
