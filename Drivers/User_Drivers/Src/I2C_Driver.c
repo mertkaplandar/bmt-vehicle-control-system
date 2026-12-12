@@ -21,12 +21,41 @@
  * STM32F407 has 3 I2C peripherals (I2C1/2/3). */
 static uint8_t s_mq_tx_buf[3][I2C_DRV_MASTER_QUEUE_LEN][I2C_DRV_TX_MAX_CHUNK];
 
+/* Driver registry: maps HAL I2C handle -> driver handle.
+ * Supports up to 3 I2C instances (I2C1/2/3). */
+static I2C_DrvHandle_t *s_drv_registry[3] = {NULL, NULL, NULL};
+
 static inline int prv_I2cIndex(const I2C_HandleTypeDef *hi2c)
 {
     if (hi2c->Instance == (I2C_TypeDef *)I2C1_BASE) return 0;
     if (hi2c->Instance == (I2C_TypeDef *)I2C2_BASE) return 1;
     if (hi2c->Instance == (I2C_TypeDef *)I2C3_BASE) return 2;
     return -1;
+}
+
+static inline I2C_DrvHandle_t *prv_FindDrv(const I2C_HandleTypeDef *hi2c)
+{
+    int idx = prv_I2cIndex(hi2c);
+    if (idx < 0) return NULL;
+    return s_drv_registry[idx];
+}
+
+static inline void prv_RegisterDrv(I2C_DrvHandle_t *drv)
+{
+    int idx = prv_I2cIndex(drv->hi2c);
+    if (idx >= 0)
+    {
+        s_drv_registry[idx] = drv;
+    }
+}
+
+static inline void prv_UnregisterDrv(const I2C_DrvHandle_t *drv)
+{
+    int idx = prv_I2cIndex(drv->hi2c);
+    if (idx >= 0 && s_drv_registry[idx] == drv)
+    {
+        s_drv_registry[idx] = NULL;
+    }
 }
 
 /* ========================================================================= */
@@ -84,6 +113,9 @@ bool I2C_Drv_Init(I2C_DrvHandle_t *drv, I2C_HandleTypeDef *hi2c)
     /* Store HAL handle */
     drv->hi2c = hi2c;
 
+    /* Register this driver instance for callback lookup */
+    prv_RegisterDrv(drv);
+
     /* Ring buffers already zeroed by memset */
 
     /* Statistics already zeroed by memset */
@@ -108,6 +140,9 @@ void I2C_Drv_DeInit(I2C_DrvHandle_t *drv)
 
     /* Disable peripheral */
     __HAL_I2C_DISABLE(drv->hi2c);
+
+    /* Unregister from callback registry */
+    prv_UnregisterDrv(drv);
 
     /* Clear handle reference */
     drv->hi2c = NULL;
@@ -524,28 +559,201 @@ void I2C_Drv_Process(I2C_DrvHandle_t *drv)
 }
 
 /* ========================================================================= */
-/* HAL Callback Implementations (stubs - to be implemented in later tasks)   */
+/* IRQ Handlers (route from stm32f4xx_it.c)                                  */
 /* ========================================================================= */
+
+void I2C_Drv_EV_IRQHandler(I2C_DrvHandle_t *drv)
+{
+    if (drv == NULL || drv->hi2c == NULL)
+    {
+        return;
+    }
+    HAL_I2C_EV_IRQHandler(drv->hi2c);
+}
+
+void I2C_Drv_ER_IRQHandler(I2C_DrvHandle_t *drv)
+{
+    if (drv == NULL || drv->hi2c == NULL)
+    {
+        return;
+    }
+    HAL_I2C_ER_IRQHandler(drv->hi2c);
+}
+
+/* ========================================================================= */
+/* HAL Master Callback Implementations                                       */
+/* ========================================================================= */
+
+/* Common handler for all master TX complete callbacks */
+static void prv_MasterTxComplete(I2C_HandleTypeDef *hi2c)
+{
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL)
+    {
+        return;
+    }
+
+    /* Get the completed transfer from queue tail (the one that was in progress) */
+    if (!prv_MqIsEmpty(drv))
+    {
+        I2C_MasterXfer_t *xfer = &drv->mq[drv->mq_tail];
+
+        /* Update stats */
+        uint32_t pm = prv_EnterCritical();
+        drv->stats.tx_bytes += xfer->tx_len;
+        drv->tx_busy = false;
+        /* Advance queue tail */
+        drv->mq_tail = prv_MqNext(drv->mq_tail);
+        prv_ExitCritical(pm);
+
+        /* Call user callback */
+        if (xfer->callback != NULL)
+        {
+            xfer->callback(true, xfer->cb_arg);
+        }
+    }
+    else
+    {
+        /* Spurious callback - just clear busy flag */
+        uint32_t pm = prv_EnterCritical();
+        drv->tx_busy = false;
+        prv_ExitCritical(pm);
+    }
+}
+
+/* Common handler for all master RX complete callbacks */
+static void prv_MasterRxComplete(I2C_HandleTypeDef *hi2c)
+{
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL)
+    {
+        return;
+    }
+
+    if (!prv_MqIsEmpty(drv))
+    {
+        I2C_MasterXfer_t *xfer = &drv->mq[drv->mq_tail];
+
+        /* Update stats */
+        uint32_t pm = prv_EnterCritical();
+        drv->stats.rx_bytes += xfer->rx_len;
+        drv->tx_busy = false;
+        /* Advance queue tail */
+        drv->mq_tail = prv_MqNext(drv->mq_tail);
+        prv_ExitCritical(pm);
+
+        /* Call user callback */
+        if (xfer->callback != NULL)
+        {
+            xfer->callback(true, xfer->cb_arg);
+        }
+    }
+    else
+    {
+        uint32_t pm = prv_EnterCritical();
+        drv->tx_busy = false;
+        prv_ExitCritical(pm);
+    }
+}
 
 void HAL_I2C_MasterTxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
-    (void)hi2c;
+    prv_MasterTxComplete(hi2c);
 }
 
 void HAL_I2C_MasterRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
-    (void)hi2c;
+    prv_MasterRxComplete(hi2c);
 }
 
 void HAL_I2C_MemTxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
-    (void)hi2c;
+    prv_MasterTxComplete(hi2c);
 }
 
 void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
-    (void)hi2c;
+    prv_MasterRxComplete(hi2c);
 }
+
+/* ========================================================================= */
+/* HAL Error Callback Implementation                                         */
+/* ========================================================================= */
+
+void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
+{
+    I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
+    if (drv == NULL)
+    {
+        return;
+    }
+
+    uint32_t error = HAL_I2C_GetError(hi2c);
+
+    uint32_t pm = prv_EnterCritical();
+
+    /* Categorize and count errors */
+    if (error & HAL_I2C_ERROR_BERR)
+    {
+        drv->stats.bus_errors++;
+        drv->need_recover = true;
+    }
+    if (error & HAL_I2C_ERROR_ARLO)
+    {
+        drv->stats.arbitration_lost++;
+        drv->need_recover = true;
+    }
+    if (error & HAL_I2C_ERROR_AF)
+    {
+        drv->stats.nack_errors++;
+        /* NACK is not necessarily fatal for master - depends on context */
+    }
+    if (error & HAL_I2C_ERROR_OVR)
+    {
+        drv->stats.overrun_errors++;
+        drv->need_recover = true;
+    }
+    if (error & HAL_I2C_ERROR_DMA)
+    {
+        /* DMA error */
+        drv->need_recover = true;
+    }
+    if (error & HAL_I2C_ERROR_TIMEOUT)
+    {
+        drv->stats.timeout_errors++;
+        drv->need_recover = true;
+    }
+
+    /* Generic error counters */
+    if (error & (HAL_I2C_ERROR_BERR | HAL_I2C_ERROR_ARLO | HAL_I2C_ERROR_OVR | HAL_I2C_ERROR_DMA | HAL_I2C_ERROR_TIMEOUT))
+    {
+        drv->stats.tx_errors++;
+        drv->stats.rx_errors++;
+    }
+
+    /* If TX was busy, clear it and call callback with failure */
+    if (drv->tx_busy && !prv_MqIsEmpty(drv))
+    {
+        I2C_MasterXfer_t *xfer = &drv->mq[drv->mq_tail];
+        drv->tx_busy = false;
+        drv->mq_tail = prv_MqNext(drv->mq_tail);
+        prv_ExitCritical(pm);
+
+        if (xfer->callback != NULL)
+        {
+            xfer->callback(false, xfer->cb_arg);
+        }
+    }
+    else
+    {
+        drv->tx_busy = false;
+        prv_ExitCritical(pm);
+    }
+}
+
+/* ========================================================================= */
+/* HAL Slave Callback Stubs (to be implemented in later tasks)               */
+/* ========================================================================= */
 
 void HAL_I2C_SlaveTxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
@@ -569,7 +777,110 @@ void HAL_I2C_ListenCpltCallback(I2C_HandleTypeDef *hi2c)
     (void)hi2c;
 }
 
-void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
+/* ========================================================================= */
+/* Utility & Stats Stubs (to be fully implemented in later tasks)            */
+/* ========================================================================= */
+
+void I2C_Drv_Recover(I2C_DrvHandle_t *drv)
 {
-    (void)hi2c;
+    if (drv == NULL || drv->hi2c == NULL)
+    {
+        return;
+    }
+
+    /* Abort any ongoing transfer */
+    HAL_I2C_Abort_IT(drv->hi2c);
+
+    /* Clear flags */
+    __HAL_I2C_CLEAR_FLAG(drv->hi2c, I2C_FLAG_BERR | I2C_FLAG_ARLO | I2C_FLAG_OVR | I2C_FLAG_AF);
+
+    /* Reset state */
+    uint32_t pm = prv_EnterCritical();
+    drv->tx_busy = false;
+    drv->need_recover = false;
+    drv->stats.recoveries++;
+    prv_ExitCritical(pm);
+
+    /* Re-enable peripheral */
+    __HAL_I2C_ENABLE(drv->hi2c);
 }
+
+void I2C_Drv_FlushRx(I2C_DrvHandle_t *drv)
+{
+    if (drv == NULL)
+    {
+        return;
+    }
+
+    uint32_t pm = prv_EnterCritical();
+    drv->rx_head = 0U;
+    drv->rx_tail = 0U;
+    prv_ExitCritical(pm);
+}
+
+uint16_t I2C_Drv_RxAvailable(const I2C_DrvHandle_t *drv)
+{
+    if (drv == NULL)
+    {
+        return 0U;
+    }
+
+    if (drv->rx_head >= drv->rx_tail)
+    {
+        return (uint16_t)(drv->rx_head - drv->rx_tail);
+    }
+    return (uint16_t)(I2C_DRV_RX_RING_SIZE - drv->rx_tail + drv->rx_head);
+}
+
+uint16_t I2C_Drv_Read(I2C_DrvHandle_t *drv, uint8_t *dst, uint16_t max_len)
+{
+    if (drv == NULL || dst == NULL || max_len == 0U)
+    {
+        return 0U;
+    }
+
+    uint16_t count = 0U;
+    uint32_t pm = prv_EnterCritical();
+    while (count < max_len && drv->rx_tail != drv->rx_head)
+    {
+        dst[count++] = drv->rx_ring[drv->rx_tail];
+        drv->rx_tail = (uint16_t)((drv->rx_tail + 1U) % I2C_DRV_RX_RING_SIZE);
+    }
+    prv_ExitCritical(pm);
+
+    return count;
+}
+
+void I2C_Drv_GetStats(const I2C_DrvHandle_t *drv, I2C_DrvStats_t *out_stats)
+{
+    if (drv == NULL || out_stats == NULL)
+    {
+        return;
+    }
+
+    uint32_t pm = prv_EnterCritical();
+    *out_stats = drv->stats;
+    prv_ExitCritical(pm);
+}
+
+bool I2C_Drv_Slave_Transmit(I2C_DrvHandle_t *drv, const uint8_t *data, uint16_t len)
+{
+    (void)drv;
+    (void)data;
+    (void)len;
+    return false;  /* Not implemented yet */
+}
+
+#if I2C_DRV_USE_DMA
+void I2C_Drv_DMA_RX_IRQHandler(I2C_DrvHandle_t *drv)
+{
+    (void)drv;
+    /* DMA RX IRQ handling - to be implemented if DMA is enabled */
+}
+
+void I2C_Drv_DMA_TX_IRQHandler(I2C_DrvHandle_t *drv)
+{
+    (void)drv;
+    /* DMA TX IRQ handling - to be implemented if DMA is enabled */
+}
+#endif
