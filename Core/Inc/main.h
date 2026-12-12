@@ -54,6 +54,20 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
 extern SPI_HandleTypeDef hspi3;
+extern I2C_HandleTypeDef hi2c1;
+extern I2C_HandleTypeDef hi2c2;
+extern I2C_HandleTypeDef hi2c3;
+extern I2C_DrvHandle_t i2c1_drv;
+extern I2C_DrvHandle_t i2c2_drv;
+extern I2C_DrvHandle_t i2c3_drv;
+#if I2C_DRV_USE_DMA
+extern DMA_HandleTypeDef hdma_i2c1_rx;
+extern DMA_HandleTypeDef hdma_i2c1_tx;
+extern DMA_HandleTypeDef hdma_i2c2_rx;
+extern DMA_HandleTypeDef hdma_i2c2_tx;
+extern DMA_HandleTypeDef hdma_i2c3_rx;
+extern DMA_HandleTypeDef hdma_i2c3_tx;
+#endif
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/

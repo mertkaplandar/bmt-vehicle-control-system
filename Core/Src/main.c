@@ -24,6 +24,7 @@
 /* USER CODE BEGIN Includes */
 #include "HMI_Display.h"
 #include "CAN_Router.h"
+#include "I2C_Driver.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -89,6 +90,11 @@ static const CAN_Device_t router_devices[] =
     .on_recovered = motor_on_recovered,
   },
 };
+
+/* I2C Driver Handles */
+I2C_DrvHandle_t i2c1_drv;
+I2C_DrvHandle_t i2c2_drv;
+I2C_DrvHandle_t i2c3_drv;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -171,6 +177,11 @@ int main(void)
   /* CAN: driver 875 kbps + RX/TX kesmelerini kurar, sonra router cihaz tablosu */
   (void)can_driver_init(&hcan1);
   CAN_Router_Init(router_devices, (uint8_t)(sizeof(router_devices) / sizeof(router_devices[0])));
+
+  /* I2C Driver Initialization */
+  (void)I2C_Drv_Init(&i2c1_drv, &hi2c1);
+  (void)I2C_Drv_Init(&i2c2_drv, &hi2c2);
+  (void)I2C_Drv_Init(&i2c3_drv, &hi2c3);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -179,6 +190,12 @@ int main(void)
   {
     HMI_Display_Process();
     CAN_Router_Process();
+
+    /* I2C Driver Process */
+    I2C_Drv_Process(&i2c1_drv);
+    I2C_Drv_Process(&i2c2_drv);
+    I2C_Drv_Process(&i2c3_drv);
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
