@@ -2,6 +2,33 @@
 
 #include <string.h>
 
+/* I2C base addresses (from stm32f407xx.h) - needed for prv_I2cIndex */
+#ifndef I2C1_BASE
+#define I2C1_BASE             (0x40005400UL)
+#endif
+#ifndef I2C2_BASE
+#define I2C2_BASE             (0x40005800UL)
+#endif
+#ifndef I2C3_BASE
+#define I2C3_BASE             (0x40005C00UL)
+#endif
+
+/* ========================================================================= */
+/* Internal Storage for Master Queue TX Data                                 */
+/* ========================================================================= */
+/* Since I2C_MasterXfer_t uses pointers and the header doesn't include
+ * TX data buffers in the handle, we provide per-instance static storage.
+ * STM32F407 has 3 I2C peripherals (I2C1/2/3). */
+static uint8_t s_mq_tx_buf[3][I2C_DRV_MASTER_QUEUE_LEN][I2C_DRV_TX_MAX_CHUNK];
+
+static inline int prv_I2cIndex(const I2C_HandleTypeDef *hi2c)
+{
+    if (hi2c->Instance == (I2C_TypeDef *)I2C1_BASE) return 0;
+    if (hi2c->Instance == (I2C_TypeDef *)I2C2_BASE) return 1;
+    if (hi2c->Instance == (I2C_TypeDef *)I2C3_BASE) return 2;
+    return -1;
+}
+
 /* ========================================================================= */
 /* Internal Helpers                                                          */
 /* ========================================================================= */
@@ -191,6 +218,309 @@ void I2C_Drv_Slave_Disable(I2C_DrvHandle_t *drv)
     HAL_I2C_DisableListen_IT(drv->hi2c);
 
     drv->is_slave_mode = false;
+}
+
+/* ========================================================================= */
+/* Internal Helpers for Master Queue                                         */
+/* ========================================================================= */
+
+static inline uint8_t prv_MqNext(uint8_t idx)
+{
+    return (uint8_t)((idx + 1U) % I2C_DRV_MASTER_QUEUE_LEN);
+}
+
+static bool prv_MqIsFull(const I2C_DrvHandle_t *drv)
+{
+    return prv_MqNext(drv->mq_head) == drv->mq_tail;
+}
+
+static bool prv_MqIsEmpty(const I2C_DrvHandle_t *drv)
+{
+    return drv->mq_head == drv->mq_tail;
+}
+
+static void prv_MqEnqueue(I2C_DrvHandle_t *drv, const I2C_MasterXfer_t *xfer)
+{
+    uint32_t pm = prv_EnterCritical();
+    drv->mq[drv->mq_head] = *xfer;
+    drv->mq_head = prv_MqNext(drv->mq_head);
+    prv_ExitCritical(pm);
+}
+
+static bool prv_MqDequeue(I2C_DrvHandle_t *drv, I2C_MasterXfer_t *xfer)
+{
+    uint32_t pm = prv_EnterCritical();
+    if (prv_MqIsEmpty(drv))
+    {
+        prv_ExitCritical(pm);
+        return false;
+    }
+    *xfer = drv->mq[drv->mq_tail];
+    drv->mq_tail = prv_MqNext(drv->mq_tail);
+    prv_ExitCritical(pm);
+    return true;
+}
+
+/* ========================================================================= */
+/* Master Queue API                                                          */
+/* ========================================================================= */
+
+bool I2C_Drv_Master_Transmit(I2C_DrvHandle_t *drv, uint16_t dev_addr,
+                             const uint8_t *data, uint16_t len,
+                             void (*callback)(bool ok, void *arg), void *arg)
+{
+    if (drv == NULL || drv->hi2c == NULL || data == NULL || len == 0U)
+    {
+        return false;
+    }
+
+    if (prv_MqIsFull(drv))
+    {
+        return false;
+    }
+
+    int i2c_idx = prv_I2cIndex(drv->hi2c);
+    if (i2c_idx < 0)
+    {
+        return false;
+    }
+
+    if (len > I2C_DRV_TX_MAX_CHUNK)
+    {
+        return false;  /* Exceeds max chunk size */
+    }
+
+    /* Use static storage for TX buffer at queue head position */
+    uint8_t *tx_buf = s_mq_tx_buf[i2c_idx][drv->mq_head];
+    memcpy(tx_buf, data, len);
+
+    I2C_MasterXfer_t xfer = {0};
+    xfer.dev_addr = dev_addr;
+    xfer.tx_buf = tx_buf;
+    xfer.tx_len = len;
+    xfer.rx_buf = NULL;
+    xfer.rx_len = 0U;
+    xfer.restart = false;
+    xfer.callback = callback;
+    xfer.cb_arg = arg;
+
+    prv_MqEnqueue(drv, &xfer);
+    return true;
+}
+
+bool I2C_Drv_Master_Receive(I2C_DrvHandle_t *drv, uint16_t dev_addr,
+                            uint8_t *data, uint16_t len,
+                            void (*callback)(bool ok, void *arg), void *arg)
+{
+    if (drv == NULL || drv->hi2c == NULL || data == NULL || len == 0U)
+    {
+        return false;
+    }
+
+    if (prv_MqIsFull(drv))
+    {
+        return false;
+    }
+
+    I2C_MasterXfer_t xfer = {0};
+    xfer.dev_addr = dev_addr;
+    xfer.tx_buf = NULL;
+    xfer.tx_len = 0U;
+    xfer.rx_buf = data;
+    xfer.rx_len = len;
+    xfer.restart = false;
+    xfer.callback = callback;
+    xfer.cb_arg = arg;
+
+    prv_MqEnqueue(drv, &xfer);
+    return true;
+}
+
+bool I2C_Drv_Master_MemRead(I2C_DrvHandle_t *drv, uint16_t dev_addr,
+                            uint16_t mem_addr, uint8_t mem_addr_size,
+                            uint8_t *data, uint16_t len,
+                            void (*callback)(bool ok, void *arg), void *arg)
+{
+    if (drv == NULL || drv->hi2c == NULL || data == NULL || len == 0U ||
+        (mem_addr_size != 1U && mem_addr_size != 2U))
+    {
+        return false;
+    }
+
+    if (prv_MqIsFull(drv))
+    {
+        return false;
+    }
+
+    int i2c_idx = prv_I2cIndex(drv->hi2c);
+    if (i2c_idx < 0)
+    {
+        return false;
+    }
+
+    /* Use static storage for TX buffer at queue head position */
+    uint8_t *tx_buf = s_mq_tx_buf[i2c_idx][drv->mq_head];
+    if (mem_addr_size == 2U)
+    {
+        tx_buf[0] = (uint8_t)(mem_addr >> 8);
+        tx_buf[1] = (uint8_t)(mem_addr & 0xFF);
+    }
+    else
+    {
+        tx_buf[0] = (uint8_t)(mem_addr & 0xFF);
+    }
+
+    I2C_MasterXfer_t xfer = {0};
+    xfer.dev_addr = dev_addr;
+    xfer.tx_buf = tx_buf;
+    xfer.tx_len = mem_addr_size;
+    xfer.rx_buf = data;
+    xfer.rx_len = len;
+    xfer.restart = true;  /* Repeated start for memory read */
+    xfer.callback = callback;
+    xfer.cb_arg = arg;
+
+    prv_MqEnqueue(drv, &xfer);
+    return true;
+}
+
+bool I2C_Drv_Master_MemWrite(I2C_DrvHandle_t *drv, uint16_t dev_addr,
+                             uint16_t mem_addr, uint8_t mem_addr_size,
+                             const uint8_t *data, uint16_t len,
+                             void (*callback)(bool ok, void *arg), void *arg)
+{
+    if (drv == NULL || drv->hi2c == NULL || data == NULL || len == 0U ||
+        (mem_addr_size != 1U && mem_addr_size != 2U))
+    {
+        return false;
+    }
+
+    if (prv_MqIsFull(drv))
+    {
+        return false;
+    }
+
+    int i2c_idx = prv_I2cIndex(drv->hi2c);
+    if (i2c_idx < 0)
+    {
+        return false;
+    }
+
+    /* Build TX buffer: mem_addr (1 or 2 bytes) + data */
+    uint16_t total_len = mem_addr_size + len;
+    if (total_len > I2C_DRV_TX_MAX_CHUNK)
+    {
+        return false;  /* Exceeds max chunk size */
+    }
+
+    /* Use static storage for TX buffer at queue head position */
+    uint8_t *tx_buf = s_mq_tx_buf[i2c_idx][drv->mq_head];
+    if (mem_addr_size == 2U)
+    {
+        tx_buf[0] = (uint8_t)(mem_addr >> 8);
+        tx_buf[1] = (uint8_t)(mem_addr & 0xFF);
+    }
+    else
+    {
+        tx_buf[0] = (uint8_t)(mem_addr & 0xFF);
+    }
+    memcpy(&tx_buf[mem_addr_size], data, len);
+
+    I2C_MasterXfer_t xfer = {0};
+    xfer.dev_addr = dev_addr;
+    xfer.tx_buf = tx_buf;
+    xfer.tx_len = total_len;
+    xfer.rx_buf = NULL;
+    xfer.rx_len = 0U;
+    xfer.restart = false;
+    xfer.callback = callback;
+    xfer.cb_arg = arg;
+
+    prv_MqEnqueue(drv, &xfer);
+    return true;
+}
+
+/* ========================================================================= */
+/* Main Loop Processing                                                      */
+/* ========================================================================= */
+
+static void prv_StartMasterTransfer(I2C_DrvHandle_t *drv, const I2C_MasterXfer_t *xfer)
+{
+    HAL_StatusTypeDef status = HAL_ERROR;
+
+    if (xfer->rx_len > 0U && xfer->tx_len > 0U)
+    {
+        /* Combined write-read (memory read with repeated start) */
+#if I2C_DRV_USE_DMA
+        status = HAL_I2C_Master_Seq_Transmit_DMA(drv->hi2c, xfer->dev_addr, xfer->tx_buf, xfer->tx_len, I2C_FIRST_FRAME);
+        if (status == HAL_OK)
+        {
+            status = HAL_I2C_Master_Seq_Receive_DMA(drv->hi2c, xfer->dev_addr, xfer->rx_buf, xfer->rx_len, I2C_LAST_FRAME);
+        }
+#else
+        status = HAL_I2C_Master_Seq_Transmit_IT(drv->hi2c, xfer->dev_addr, xfer->tx_buf, xfer->tx_len, I2C_FIRST_FRAME);
+        if (status == HAL_OK)
+        {
+            status = HAL_I2C_Master_Seq_Receive_IT(drv->hi2c, xfer->dev_addr, xfer->rx_buf, xfer->rx_len, I2C_LAST_FRAME);
+        }
+#endif
+    }
+    else if (xfer->tx_len > 0U)
+    {
+        /* Transmit only */
+#if I2C_DRV_USE_DMA
+        status = HAL_I2C_Master_Transmit_DMA(drv->hi2c, xfer->dev_addr, xfer->tx_buf, xfer->tx_len);
+#else
+        status = HAL_I2C_Master_Transmit_IT(drv->hi2c, xfer->dev_addr, xfer->tx_buf, xfer->tx_len);
+#endif
+    }
+    else if (xfer->rx_len > 0U)
+    {
+        /* Receive only */
+#if I2C_DRV_USE_DMA
+        status = HAL_I2C_Master_Receive_DMA(drv->hi2c, xfer->dev_addr, xfer->rx_buf, xfer->rx_len);
+#else
+        status = HAL_I2C_Master_Receive_IT(drv->hi2c, xfer->dev_addr, xfer->rx_buf, xfer->rx_len);
+#endif
+    }
+
+    if (status != HAL_OK)
+    {
+        /* Transfer failed to start - mark for recovery */
+        uint32_t pm = prv_EnterCritical();
+        drv->tx_busy = false;
+        drv->need_recover = true;
+        prv_ExitCritical(pm);
+    }
+}
+
+void I2C_Drv_Process(I2C_DrvHandle_t *drv)
+{
+    if (drv == NULL || drv->hi2c == NULL)
+    {
+        return;
+    }
+
+    /* Handle error recovery first */
+    if (drv->need_recover)
+    {
+        I2C_Drv_Recover(drv);
+        return;
+    }
+
+    /* Process master queue if not busy */
+    if (!drv->tx_busy && !prv_MqIsEmpty(drv))
+    {
+        I2C_MasterXfer_t xfer = {0};
+        if (prv_MqDequeue(drv, &xfer))
+        {
+            uint32_t pm = prv_EnterCritical();
+            drv->tx_busy = true;
+            prv_ExitCritical(pm);
+
+            prv_StartMasterTransfer(drv, &xfer);
+        }
+    }
 }
 
 /* ========================================================================= */
