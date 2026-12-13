@@ -1,4 +1,4 @@
-#include "Logger.h"
+#include "SD_Logger.h"
 #include "fatfs.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -15,9 +15,9 @@ static uint16_t prv_FindNextLogNumber(void) {
     while (1) {
         fr = f_readdir(&dir, &fno);
         if (fr != FR_OK || fno.fname[0] == 0) break;
-        // Check for pattern "log_XX.txt"
-        if (strlen(fno.fname) == 10 && strncmp(fno.fname, "log_", 4) == 0 && strcmp(fno.fname + 6, ".txt") == 0) {
-            char num_str[3] = { fno.fname[4], fno.fname[5], 0 };
+        // Check for pattern "log_XXX.txt"
+        if (strlen(fno.fname) == 11 && strncmp(fno.fname, "log_", 4) == 0 && strcmp(fno.fname + 7, ".txt") == 0) {
+            char num_str[4] = { fno.fname[4], fno.fname[5], fno.fname[6], 0 };
             uint16_t num = (uint16_t)atoi(num_str);
             if (num > max_num) max_num = num;
         }
@@ -26,7 +26,7 @@ static uint16_t prv_FindNextLogNumber(void) {
     return max_num + 1;
 }
 
-bool Logger_Init(void) {
+bool SD_Logger_Init(void) {
     FRESULT fr = f_mount(&USERFatFS, USERPath, 1);
     if (fr != FR_OK) return false;
     uint16_t next = prv_FindNextLogNumber();
@@ -38,7 +38,7 @@ bool Logger_Init(void) {
     return true;
 }
 
-bool Logger_Write(const char *fmt, ...) {
+bool SD_Logger_Write(const char *fmt, ...) {
     if (!g_log_file) return false;
     char buf[256];
     va_list args;
@@ -58,7 +58,7 @@ bool Logger_Write(const char *fmt, ...) {
     return fr == FR_OK;
 }
 
-bool Logger_Close(void) {
+bool SD_Logger_Close(void) {
     if (!g_log_file) return true;
     FRESULT fr = f_close(g_log_file);
     g_log_file = NULL;
