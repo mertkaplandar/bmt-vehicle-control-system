@@ -79,6 +79,7 @@ typedef enum {
  * ============================================================================ */
 
 typedef struct {
+    uint32_t timestamp;      // ms cinsinden sistem başlangıcından itibaren geçen süre (HAL_GetTick)
     float vehicle_speed;
     float battery_temp;
     float tank_temp;

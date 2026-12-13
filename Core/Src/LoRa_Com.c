@@ -64,9 +64,9 @@ static inline uint16_t e22_build_packet(uint8_t* buf, uint16_t max, uint8_t msg_
     switch (msg_type) {
         case E22_MSG_TELEMETRY:
             if (enc == E22_ENCODING_FIXED_POINT) {
-                payload_len = 13;
+                payload_len = 17;  // +4 bytes timestamp
             } else if (enc == E22_ENCODING_FLOAT32) {
-                payload_len = 21;
+                payload_len = 25;  // +4 bytes timestamp
             } else {
                 return 0;
             }
@@ -97,6 +97,12 @@ static inline uint16_t e22_build_packet(uint8_t* buf, uint16_t max, uint8_t msg_
 
     if (msg_type == E22_MSG_TELEMETRY) {
         uint16_t offset = 1;
+        // Timestamp (uint32_t, little-endian) - msg_type'den hemen sonra
+        payload[offset++] = (uint8_t)(tel->timestamp & 0xFF);
+        payload[offset++] = (uint8_t)((tel->timestamp >> 8) & 0xFF);
+        payload[offset++] = (uint8_t)((tel->timestamp >> 16) & 0xFF);
+        payload[offset++] = (uint8_t)((tel->timestamp >> 24) & 0xFF);
+
         if (enc == E22_ENCODING_FIXED_POINT) {
             int16_t vs = e22_encode_fixed_point(tel->vehicle_speed);
             int16_t bt = e22_encode_fixed_point(tel->battery_temp);
@@ -176,7 +182,7 @@ static inline bool e22_parse_packet(const uint8_t* buf, uint16_t len, uint8_t* m
     uint16_t payload_len = 0;
 
     if (ptype == E22_MSG_TELEMETRY) {
-        payload_len = (enc == E22_ENCODING_FIXED_POINT) ? 13 : 21;
+        payload_len = (enc == E22_ENCODING_FIXED_POINT) ? 17 : 25;  // +4 timestamp
     } else if (ptype == E22_MSG_PING) {
         payload_len = 13;
     } else if (ptype == E22_MSG_CRC_ECHO) {
@@ -208,7 +214,14 @@ static inline bool e22_parse_packet(const uint8_t* buf, uint16_t len, uint8_t* m
     *seq = (uint16_t)buf[1 + payload_len - 2] | ((uint16_t)buf[1 + payload_len - 1] << 8);
 
     if (ptype == E22_MSG_TELEMETRY) {
-        uint16_t offset = 2;  // Skip msg_type (already at buf[1])
+        uint16_t offset = 1;  // msg_type at buf[1], timestamp starts at buf[2]
+
+        // Timestamp (uint32_t, little-endian) - msg_type'den hemen sonra
+        tel->timestamp = (uint32_t)buf[1 + offset] |
+                         ((uint32_t)buf[1 + offset + 1] << 8) |
+                         ((uint32_t)buf[1 + offset + 2] << 16) |
+                         ((uint32_t)buf[1 + offset + 3] << 24);
+        offset += 4;
 
         if (enc == E22_ENCODING_FIXED_POINT) {
             int16_t vs = (int16_t)(buf[1 + offset] | (buf[1 + offset + 1] << 8)); offset += 2;
@@ -287,7 +300,7 @@ static void e22_rx_process(E22_Handle_t* h)
                 if (h->rx_index == 1) {
                     uint8_t msg_type = h->rx_buffer[0];
                     if (msg_type == E22_MSG_TELEMETRY) {
-                        h->rx_expected_len = (h->encoding == E22_ENCODING_FIXED_POINT) ? 13 : 21;
+                        h->rx_expected_len = (h->encoding == E22_ENCODING_FIXED_POINT) ? 17 : 25;  // +4 timestamp
                     } else if (msg_type == E22_MSG_PING) {
                         h->rx_expected_len = 13;
                     } else if (msg_type == E22_MSG_CRC_ECHO) {
