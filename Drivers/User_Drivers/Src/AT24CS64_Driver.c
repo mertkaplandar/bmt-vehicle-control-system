@@ -189,3 +189,100 @@ bool AT24_Write(AT24_Handle_t *dev, uint16_t mem_addr, const uint8_t *data, uint
     dev->remaining_len -= chunk;
     return true;
 }
+
+/* Static erase buffer (one page of 0xFF) */
+static uint8_t at24_erase_page[AT24_PAGE_SIZE];
+
+/* Erase operation: page write complete callback */
+static void at24_erase_page_complete(bool ok, void *arg)
+{
+    AT24_Handle_t *dev = (AT24_Handle_t *)arg;
+    
+    if (!ok) {
+        dev->operation_pending = false;
+        if (dev->user_callback) dev->user_callback(AT24_ERR_TIMEOUT, dev->user_arg);
+        return;
+    }
+    
+    if (dev->verify_after_write) {
+        bool rv = I2C_Drv_Master_MemRead(&dev->i2c_drv, AT24_I2C_ADDR_WRITE,
+                                         dev->current_mem_addr - AT24_PAGE_SIZE, 2,
+                                         dev->verify_buffer, AT24_PAGE_SIZE,
+                                         at24_erase_verify_complete, dev);
+        if (!rv) {
+            dev->operation_pending = false;
+            if (dev->user_callback) dev->user_callback(AT24_ERR_TIMEOUT, dev->user_arg);
+        }
+        return;
+    }
+    
+    if (dev->remaining_len > 0) {
+        bool rv = I2C_Drv_Master_MemWrite(&dev->i2c_drv, AT24_I2C_ADDR_WRITE,
+                                          dev->current_mem_addr, 2,
+                                          at24_erase_page, AT24_PAGE_SIZE,
+                                          at24_erase_page_complete, dev);
+        if (!rv) {
+            dev->operation_pending = false;
+            if (dev->user_callback) dev->user_callback(AT24_ERR_TIMEOUT, dev->user_arg);
+            return;
+        }
+        dev->current_mem_addr += AT24_PAGE_SIZE;
+        dev->remaining_len -= AT24_PAGE_SIZE;
+        return;
+    }
+    
+    dev->operation_pending = false;
+    if (dev->user_callback) dev->user_callback(AT24_OK, dev->user_arg);
+}
+
+/* Erase operation: verify complete callback */
+static void at24_erase_verify_complete(bool ok, void *arg)
+{
+    AT24_Handle_t *dev = (AT24_Handle_t *)arg;
+    
+    if (!ok) {
+        dev->operation_pending = false;
+        if (dev->user_callback) dev->user_callback(AT24_ERR_TIMEOUT, dev->user_arg);
+        return;
+    }
+    
+    for (uint16_t i = 0; i < AT24_PAGE_SIZE; i++) {
+        if (dev->verify_buffer[i] != 0xFF) {
+            dev->operation_pending = false;
+            if (dev->user_callback) dev->user_callback(AT24_ERR_VERIFY_FAILED, dev->user_arg);
+            return;
+        }
+    }
+    
+    at24_erase_page_complete(true, dev);
+}
+
+bool AT24_EraseAll(AT24_Handle_t *dev, AT24_Callback_t cb, void *arg)
+{
+    if (!dev) return false;
+    if (dev->operation_pending) return false;
+    if (dev->wp_pin_enabled && AT24_IsWriteProtected(dev)) return false;
+    
+    /* Prepare erase pattern */
+    memset(at24_erase_page, 0xFF, AT24_PAGE_SIZE);
+    
+    dev->operation_pending = true;
+    dev->current_mem_addr = 0;
+    dev->remaining_len = AT24_CAPACITY;
+    dev->write_src = at24_erase_page;
+    dev->user_callback = cb;
+    dev->user_arg = arg;
+    dev->is_erase_op = true;
+    
+    bool ok = I2C_Drv_Master_MemWrite(&dev->i2c_drv, AT24_I2C_ADDR_WRITE,
+                                      0, 2, at24_erase_page, AT24_PAGE_SIZE,
+                                      at24_erase_page_complete, dev);
+    if (!ok) {
+        dev->operation_pending = false;
+        return false;
+    }
+    
+    dev->current_mem_addr += AT24_PAGE_SIZE;
+    dev->remaining_len -= AT24_PAGE_SIZE;
+    return true;
+}
