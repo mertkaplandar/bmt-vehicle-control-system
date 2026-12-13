@@ -492,14 +492,25 @@ bool E22_StartHandshake(E22_Handle_t* h)
         return false;
     }
 
+    // Reset link state for new handshake
+    h->link_established = false;
+    h->heartbeat_active = false;
+
     uint8_t tx_buf[64];
     E22_Telemetry_t dummy_tel = {0};
     uint16_t tx_len = e22_build_packet(tx_buf, sizeof(tx_buf), E22_MSG_PING, h->tx_sequence++, &dummy_tel, h->encoding);
     if (tx_len == 0) {
+        h->stats.tx_fail++;
         return false;
     }
 
-    return UartRaw_Send(h->uart, tx_buf, tx_len);
+    bool ok = UartRaw_Send(h->uart, tx_buf, tx_len);
+    if (ok) {
+        h->stats.tx_ok++;
+    } else {
+        h->stats.tx_fail++;
+    }
+    return ok;
 }
 
 bool E22_SendHeartbeat(E22_Handle_t* h)
@@ -508,15 +519,41 @@ bool E22_SendHeartbeat(E22_Handle_t* h)
         return false;
     }
 
-    // CRC_ECHO as heartbeat - send with current sequence and a dummy CRC
-    // The actual CRC_ECHO format expects orig_sequence and orig_crc
-    // For heartbeat, we send our current sequence
+    // CRC_ECHO heartbeat response - uses last received sequence and CRC
     uint8_t tx_buf[64];
-    uint16_t tx_len = e22_build_crc_echo_packet(tx_buf, sizeof(tx_buf), h->tx_sequence, 0);
+    uint16_t tx_len = e22_build_crc_echo_packet(tx_buf, sizeof(tx_buf), h->last_rx_sequence, h->rx_crc);
     if (tx_len == 0) {
+        h->stats.tx_fail++;
         return false;
     }
 
-    h->tx_sequence++;
-    return UartRaw_Send(h->uart, tx_buf, tx_len);
+    bool ok = UartRaw_Send(h->uart, tx_buf, tx_len);
+    if (ok) {
+        h->stats.tx_ok++;
+    } else {
+        h->stats.tx_fail++;
+    }
+    return ok;
+}
+
+bool E22_SendTelemetry(E22_Handle_t* h, const E22_Telemetry_t* telemetry)
+{
+    if (h == NULL || h->uart == NULL || telemetry == NULL) {
+        return false;
+    }
+
+    uint8_t tx_buf[64];
+    uint16_t tx_len = e22_build_packet(tx_buf, sizeof(tx_buf), E22_MSG_TELEMETRY, h->tx_sequence++, telemetry, h->encoding);
+    if (tx_len == 0) {
+        h->stats.tx_fail++;
+        return false;
+    }
+
+    bool ok = UartRaw_Send(h->uart, tx_buf, tx_len);
+    if (ok) {
+        h->stats.tx_ok++;
+    } else {
+        h->stats.tx_fail++;
+    }
+    return ok;
 }
