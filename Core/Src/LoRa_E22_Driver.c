@@ -610,3 +610,156 @@ void E22_ResetStats(E22_Handle_t* h)
     }
     memset(&h->stats, 0, sizeof(h->stats));
 }
+
+/* ============================================================================
+ * E22 Configuration Functions
+ * ============================================================================ */
+
+void e22_set_mode(E22_Handle_t* h, uint8_t mode)
+{
+    if (h == NULL) {
+        return;
+    }
+
+    if (mode == 0) {
+        /* Normal mode: M1=0, M0=0 */
+        HAL_GPIO_WritePin(h->m1_port, h->m1_pin, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(h->m0_port, h->m0_pin, GPIO_PIN_RESET);
+    } else {
+        /* Sleep/Config mode: M1=1, M0=1 */
+        HAL_GPIO_WritePin(h->m1_port, h->m1_pin, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(h->m0_port, h->m0_pin, GPIO_PIN_SET);
+    }
+
+    HAL_Delay(10);
+}
+
+bool e22_write_registers(E22_Handle_t* h, const E22_Config_t* cfg, E22_ConfigMode_t mode)
+{
+    if (h == NULL || h->uart == NULL || cfg == NULL) {
+        return false;
+    }
+
+    uint8_t cmd = (mode == E22_CONFIG_PERSISTENT) ? 0xC2 : 0xC0;
+    uint8_t buf[10];
+
+    buf[0] = cmd;
+    buf[1] = cfg->addh;
+    buf[2] = cfg->addl;
+    buf[3] = cfg->netid;
+    buf[4] = cfg->reg0;
+    buf[5] = cfg->reg1;
+    buf[6] = cfg->reg2;
+    buf[7] = cfg->reg3;
+    buf[8] = (uint8_t)(cfg->crypt >> 8);
+    buf[9] = (uint8_t)(cfg->crypt & 0xFF);
+
+    UartRaw_FlushRx(h->uart);
+
+    if (!UartRaw_Send(h->uart, buf, 10)) {
+        return false;
+    }
+
+    uint32_t start = HAL_GetTick();
+    uint8_t response[10];
+    uint16_t received = 0;
+
+    while ((HAL_GetTick() - start) < 100) {
+        UartRaw_Process(h->uart);
+
+        uint16_t avail = UartRaw_Available(h->uart);
+        if (avail >= 10) {
+            received = UartRaw_Read(h->uart, response, 10);
+            break;
+        }
+
+        HAL_Delay(1);
+    }
+
+    if (received != 10) {
+        return false;
+    }
+
+    return (response[0] == cmd);
+}
+
+bool e22_read_registers(E22_Handle_t* h, E22_Config_t* cfg)
+{
+    if (h == NULL || h->uart == NULL || cfg == NULL) {
+        return false;
+    }
+
+    e22_set_mode(h, 1);
+    HAL_Delay(10);
+
+    UartRaw_FlushRx(h->uart);
+
+    uint8_t buf[10];
+    buf[0] = 0xC1;
+    buf[1] = cfg->addh;
+    buf[2] = cfg->addl;
+    buf[3] = cfg->netid;
+    buf[4] = 0x00;
+    buf[5] = 0x00;
+    buf[6] = 0x00;
+    buf[7] = 0x00;
+    buf[8] = 0x00;
+    buf[9] = 0x00;
+
+    if (!UartRaw_Send(h->uart, buf, 10)) {
+        e22_set_mode(h, 0);
+        HAL_Delay(10);
+        return false;
+    }
+
+    uint32_t start = HAL_GetTick();
+    uint8_t response[10];
+    uint16_t received = 0;
+
+    while ((HAL_GetTick() - start) < 100) {
+        UartRaw_Process(h->uart);
+
+        uint16_t avail = UartRaw_Available(h->uart);
+        if (avail >= 10) {
+            received = UartRaw_Read(h->uart, response, 10);
+            break;
+        }
+
+        HAL_Delay(1);
+    }
+
+    bool ok = false;
+    if (received == 10 && response[0] == 0xC1) {
+        cfg->addh = response[1];
+        cfg->addl = response[2];
+        cfg->netid = response[3];
+        cfg->reg0 = response[4];
+        cfg->reg1 = response[5];
+        cfg->reg2 = response[6];
+        cfg->reg3 = response[7];
+        cfg->crypt = ((uint16_t)response[8] << 8) | response[9];
+        ok = true;
+    }
+
+    e22_set_mode(h, 0);
+    HAL_Delay(10);
+
+    return ok;
+}
+
+bool E22_Configure(E22_Handle_t* h, const E22_Config_t* cfg, E22_ConfigMode_t mode)
+{
+    if (h == NULL || cfg == NULL) {
+        return false;
+    }
+
+    e22_set_mode(h, 1);
+    HAL_Delay(10);
+
+    bool ok = e22_write_registers(h, cfg, mode);
+
+    e22_set_mode(h, 0);
+    HAL_Delay(10);
+
+    return ok;
+}
