@@ -2,6 +2,8 @@
 #include <string.h>
 
 static void at24_i2c_callback(bool ok, void *arg);  // Forward declaration
+static void at24_write_page_complete(bool ok, void *arg);
+static void at24_verify_complete(bool ok, void *arg);
 
 bool AT24_Init(AT24_Handle_t *dev, I2C_HandleTypeDef *hi2c, bool verify_after_write)
 {
@@ -83,5 +85,107 @@ bool AT24_Read(AT24_Handle_t *dev, uint16_t mem_addr, uint8_t *data, uint16_t le
         dev->operation_pending = false;
         return false;
     }
+    return true;
+}
+
+static void at24_write_page_complete(bool ok, void *arg)
+{
+    AT24_Handle_t *dev = (AT24_Handle_t *)arg;
+    
+    if (!ok) {
+        dev->operation_pending = false;
+        if (dev->user_callback) dev->user_callback(AT24_ERR_TIMEOUT, dev->user_arg);
+        return;
+    }
+    
+    /* Check if write verification needed */
+    if (dev->verify_after_write && !dev->is_erase_op) {
+        /* Queue read-back verification */
+        bool rv = I2C_Drv_Master_MemRead(&dev->i2c_drv, AT24_I2C_ADDR_WRITE, 
+                                         dev->current_mem_addr - dev->verify_buffer[0], 2,
+                                         dev->verify_buffer, dev->verify_buffer[0],
+                                         at24_verify_complete, dev);
+        if (!rv) {
+            dev->operation_pending = false;
+            if (dev->user_callback) dev->user_callback(AT24_ERR_TIMEOUT, dev->user_arg);
+        }
+        return;
+    }
+    
+    /* More data to write? */
+    if (dev->remaining_len > 0) {
+        uint16_t chunk = (dev->remaining_len > AT24_PAGE_SIZE) ? AT24_PAGE_SIZE : dev->remaining_len;
+        /* Align to page boundary if needed */
+        uint16_t page_remaining = AT24_PAGE_SIZE - (dev->current_mem_addr % AT24_PAGE_SIZE);
+        if (chunk > page_remaining) chunk = page_remaining;
+        
+        bool rv = I2C_Drv_Master_MemWrite(&dev->i2c_drv, AT24_I2C_ADDR_WRITE,
+                                          dev->current_mem_addr, 2,
+                                          dev->write_src, chunk,
+                                          at24_write_page_complete, dev);
+        if (!rv) {
+            dev->operation_pending = false;
+            if (dev->user_callback) dev->user_callback(AT24_ERR_TIMEOUT, dev->user_arg);
+            return;
+        }
+        dev->current_mem_addr += chunk;
+        dev->write_src += chunk;
+        dev->remaining_len -= chunk;
+        dev->verify_buffer[0] = chunk;  // Store chunk size for verification
+        return;
+    }
+    
+    /* All done */
+    dev->operation_pending = false;
+    if (dev->user_callback) dev->user_callback(AT24_OK, dev->user_arg);
+}
+
+static void at24_verify_complete(bool ok, void *arg)
+{
+    AT24_Handle_t *dev = (AT24_Handle_t *)arg;
+    uint16_t chunk = dev->verify_buffer[0];
+    
+    if (!ok || memcmp(dev->verify_buffer, dev->write_src - chunk, chunk) != 0) {
+        dev->operation_pending = false;
+        if (dev->user_callback) dev->user_callback(AT24_ERR_VERIFY_FAILED, dev->user_arg);
+        return;
+    }
+    
+    /* Continue with next chunk or finish */
+    at24_write_page_complete(true, dev);
+}
+
+bool AT24_Write(AT24_Handle_t *dev, uint16_t mem_addr, const uint8_t *data, uint16_t len, AT24_Callback_t cb, void *arg)
+{
+    if (!dev || !data || len == 0) return false;
+    if (mem_addr + len > AT24_CAPACITY) return false;
+    if (dev->operation_pending) return false;
+    if (dev->wp_pin_enabled && AT24_IsWriteProtected(dev)) return false;
+    
+    dev->operation_pending = true;
+    dev->current_mem_addr = mem_addr;
+    dev->remaining_len = len;
+    dev->write_src = data;
+    dev->read_dst = NULL;
+    dev->user_callback = cb;
+    dev->user_arg = arg;
+    dev->is_erase_op = false;
+    
+    /* Calculate first chunk (to page boundary) */
+    uint16_t page_remaining = AT24_PAGE_SIZE - (mem_addr % AT24_PAGE_SIZE);
+    uint16_t chunk = (len < page_remaining) ? len : page_remaining;
+    dev->verify_buffer[0] = chunk;
+    
+    bool ok = I2C_Drv_Master_MemWrite(&dev->i2c_drv, AT24_I2C_ADDR_WRITE,
+                                      mem_addr, 2, data, chunk,
+                                      at24_write_page_complete, dev);
+    if (!ok) {
+        dev->operation_pending = false;
+        return false;
+    }
+    
+    dev->current_mem_addr += chunk;
+    dev->write_src += chunk;
+    dev->remaining_len -= chunk;
     return true;
 }
