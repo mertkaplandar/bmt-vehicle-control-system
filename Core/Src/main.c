@@ -25,7 +25,7 @@
 #include "HMI_Display.h"
 #include "CAN_Router.h"
 #include "I2C_Driver.h"
-#include "AT24CS64_Driver.h"
+#include "EEPROM_AT24.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -97,8 +97,8 @@ I2C_DrvHandle_t i2c1_drv;
 I2C_DrvHandle_t i2c2_drv;
 I2C_DrvHandle_t i2c3_drv;
 
-/* AT24CS64 EEPROM Handle */
-AT24_Handle_t at24_handle;
+/* EEPROM AT24 Handle */
+EEPROM_AT24_Handle_t eeprom_at24_handle;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -187,8 +187,8 @@ int main(void)
   (void)I2C_Drv_Init(&i2c2_drv, &hi2c2);
   (void)I2C_Drv_Init(&i2c3_drv, &hi2c3);
 
-  /* AT24CS64 EEPROM Driver Initialization */
-  (void)AT24_Init(&at24_handle, &hi2c2, true);
+  /* EEPROM AT24 Driver Initialization */
+  (void)EEPROM_AT24_Init(&eeprom_at24_handle, &hi2c2, true);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -206,7 +206,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    AT24_Process(&at24_handle);
+    EEPROM_AT24_Process(&eeprom_at24_handle);
     /* Test operations here */
 
   }

@@ -24,7 +24,7 @@
 /* USER CODE BEGIN Includes */
 #include "HMI_Display.h"
 #include "I2C_Driver.h"
-#include "AT24CS64_Driver.h"
+#include "EEPROM_AT24.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -69,7 +69,7 @@ extern UART_HandleTypeDef huart2;
 extern I2C_DrvHandle_t i2c1_drv;
 extern I2C_DrvHandle_t i2c2_drv;
 extern I2C_DrvHandle_t i2c3_drv;
-extern AT24_Handle_t at24_handle;
+extern EEPROM_AT24_Handle_t eeprom_at24_handle;
 /* USER CODE END EV */
 
 /******************************************************************************/
@@ -384,7 +384,7 @@ void I2C1_ER_IRQHandler(void)
 void I2C2_EV_IRQHandler(void)
 {
   /* USER CODE BEGIN I2C2_EV_IRQn 0 */
-  I2C_Drv_EV_IRQHandler(&at24_handle.i2c_drv);
+  I2C_Drv_EV_IRQHandler(&eeprom_at24_handle.i2c_drv);
   /* USER CODE END I2C2_EV_IRQn 0 */
   HAL_I2C_EV_IRQHandler(&hi2c2);
   /* USER CODE BEGIN I2C2_EV_IRQn 1 */
@@ -398,7 +398,7 @@ void I2C2_EV_IRQHandler(void)
 void I2C2_ER_IRQHandler(void)
 {
   /* USER CODE BEGIN I2C2_ER_IRQn 0 */
-  I2C_Drv_ER_IRQHandler(&at24_handle.i2c_drv);
+  I2C_Drv_ER_IRQHandler(&eeprom_at24_handle.i2c_drv);
   /* USER CODE END I2C2_ER_IRQn 0 */
   HAL_I2C_ER_IRQHandler(&hi2c2);
   /* USER CODE BEGIN I2C2_ER_IRQn 1 */
