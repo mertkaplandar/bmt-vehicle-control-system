@@ -230,3 +230,293 @@ static inline bool e22_parse_packet(const uint8_t* buf, uint16_t len, uint8_t* m
 
     return true;
 }
+
+/* ============================================================================
+ * CRC_ECHO Packet Build Helper (specific for heartbeat response)
+ * ============================================================================ */
+
+static inline uint16_t e22_build_crc_echo_packet(uint8_t* buf, uint16_t max, uint16_t orig_seq, uint8_t orig_crc)
+{
+    if (buf == NULL || max < 8) {  // HEADER(1) + PAYLOAD(5) + CRC(1) + FOOTER(1) = 8
+        return 0;
+    }
+
+    buf[0] = E22_HEADER;
+
+    uint8_t* payload = &buf[1];
+    payload[0] = E22_MSG_CRC_ECHO;
+    payload[1] = (uint8_t)(orig_seq & 0xFF);
+    payload[2] = (uint8_t)(orig_seq >> 8);
+    payload[3] = orig_crc;
+    payload[4] = 0x00;  // reserved
+
+    uint8_t crc = e22_crc8(payload, 5);
+    buf[1 + 5] = crc;
+    buf[1 + 5 + 1] = E22_FOOTER;
+
+    return 8;
+}
+
+/* ============================================================================
+ * Internal RX State Machine (static)
+ * ============================================================================ */
+
+static void e22_rx_process(E22_Handle_t* h)
+{
+    while (UartRaw_Available(h->uart) > 0) {
+        uint8_t byte;
+        uint16_t read = UartRaw_Read(h->uart, &byte, 1);
+        if (read == 0) {
+            break;
+        }
+
+        switch (h->rx_state) {
+            case RX_WAIT_HEADER:
+                if (byte == E22_HEADER) {
+                    h->rx_state = RX_PAYLOAD;
+                    h->rx_index = 0;
+                }
+                break;
+
+            case RX_PAYLOAD:
+                if (h->rx_index < sizeof(h->rx_buffer)) {
+                    h->rx_buffer[h->rx_index++] = byte;
+                }
+
+                // After first byte (msg_type), determine expected payload length
+                if (h->rx_index == 1) {
+                    uint8_t msg_type = h->rx_buffer[0];
+                    if (msg_type == E22_MSG_TELEMETRY) {
+                        h->rx_expected_len = (h->encoding == E22_ENCODING_FIXED_POINT) ? 13 : 21;
+                    } else if (msg_type == E22_MSG_PING) {
+                        h->rx_expected_len = 13;
+                    } else if (msg_type == E22_MSG_CRC_ECHO) {
+                        h->rx_expected_len = 5;
+                    } else {
+                        h->rx_state = RX_WAIT_HEADER;
+                        h->stats.rx_frame_err++;
+                    }
+                }
+
+                // Check if payload complete
+                if (h->rx_index >= h->rx_expected_len) {
+                    h->rx_state = RX_CRC;
+                }
+                break;
+
+            case RX_CRC:
+                h->rx_crc = byte;
+                h->rx_state = RX_FOOTER;
+                break;
+
+            case RX_FOOTER:
+                if (byte == E22_FOOTER) {
+                    // Full packet received - parse it
+                    uint8_t msg_type;
+                    uint16_t seq;
+                    E22_Telemetry_t tel;
+
+                    // Build full packet buffer for parse function
+                    uint8_t full_pkt[64];
+                    full_pkt[0] = E22_HEADER;
+                    memcpy(&full_pkt[1], h->rx_buffer, h->rx_expected_len);
+                    full_pkt[1 + h->rx_expected_len] = h->rx_crc;
+                    full_pkt[1 + h->rx_expected_len + 1] = E22_FOOTER;
+                    uint16_t full_len = 1 + h->rx_expected_len + 1 + 1;
+
+                    if (e22_parse_packet(full_pkt, full_len, &msg_type, &seq, &tel, h->encoding)) {
+                        h->stats.rx_ok++;
+                        h->last_rx_sequence = seq;
+
+                        // Handle different message types
+                        switch (msg_type) {
+                            case E22_MSG_TELEMETRY:
+                                // Telemetry received - update heartbeat, auto-reply with CRC_ECHO
+                                h->last_heartbeat_ms = HAL_GetTick();
+                                if (!h->heartbeat_active) {
+                                    h->heartbeat_active = true;
+                                    if (h->callbacks.on_heartbeat_restored) {
+                                        h->callbacks.on_heartbeat_restored(h->callbacks.user_ctx);
+                                    }
+                                    h->stats.hb_restored++;
+                                }
+
+                                // Auto-reply with CRC_ECHO containing orig_sequence and orig_crc
+                                {
+                                    uint8_t tx_buf[64];
+                                    uint16_t tx_len = e22_build_crc_echo_packet(tx_buf, sizeof(tx_buf), seq, h->rx_crc);
+                                    if (tx_len > 0) {
+                                        UartRaw_Send(h->uart, tx_buf, tx_len);
+                                    }
+                                }
+                                break;
+
+                            case E22_MSG_PING:
+                                // Handshake PING received - reply with CRC_ECHO, mark link established
+                                h->link_established = true;
+                                h->heartbeat_active = true;
+                                h->last_heartbeat_ms = HAL_GetTick();
+                                h->stats.hb_restored++;
+
+                                // Auto-reply with CRC_ECHO (using seq and crc from PING)
+                                {
+                                    uint8_t tx_buf[64];
+                                    uint16_t tx_len = e22_build_crc_echo_packet(tx_buf, sizeof(tx_buf), seq, h->rx_crc);
+                                    if (tx_len > 0) {
+                                        UartRaw_Send(h->uart, tx_buf, tx_len);
+                                    }
+                                }
+                                break;
+
+                            case E22_MSG_CRC_ECHO:
+                                // Heartbeat response received - our sent packet was acknowledged
+                                h->last_heartbeat_ms = HAL_GetTick();
+                                if (!h->heartbeat_active) {
+                                    h->heartbeat_active = true;
+                                    if (h->callbacks.on_heartbeat_restored) {
+                                        h->callbacks.on_heartbeat_restored(h->callbacks.user_ctx);
+                                    }
+                                    h->stats.hb_restored++;
+                                }
+                                break;
+                        }
+                    } else {
+                        h->stats.rx_crc_err++;
+                    }
+                } else {
+                    h->stats.rx_frame_err++;
+                }
+                h->rx_state = RX_WAIT_HEADER;
+                break;
+        }
+
+        // Buffer overflow protection
+        if (h->rx_index >= sizeof(h->rx_buffer)) {
+            h->rx_state = RX_WAIT_HEADER;
+            h->rx_index = 0;
+            h->stats.rx_frame_err++;
+        }
+    }
+}
+
+/* ============================================================================
+ * Public API Functions
+ * ============================================================================ */
+
+bool E22_Init(E22_Handle_t* h, UartRaw_Handle_t* uart,
+              GPIO_TypeDef* m0_port, uint16_t m0_pin,
+              GPIO_TypeDef* m1_port, uint16_t m1_pin,
+              const E22_Callbacks_t* callbacks)
+{
+    if (h == NULL || uart == NULL || callbacks == NULL) {
+        return false;
+    }
+
+    // Zero-initialize handle
+    memset(h, 0, sizeof(*h));
+
+    // Copy parameters
+    h->uart = uart;
+    h->m0_port = m0_port;
+    h->m0_pin = m0_pin;
+    h->m1_port = m1_port;
+    h->m1_pin = m1_pin;
+    h->callbacks = *callbacks;
+
+    // Set defaults
+    h->encoding = E22_ENCODING_FIXED_POINT;
+    h->heartbeat_period_ms = 1000;
+    h->heartbeat_timeout_ms = 3000;
+
+    // Set initial state
+    h->link_established = false;
+    h->heartbeat_active = false;
+    h->rx_state = RX_WAIT_HEADER;
+    h->tx_sequence = 0;
+
+    // Set M0=0, M1=0 (Normal mode)
+    HAL_GPIO_WritePin(m0_port, m0_pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(m1_port, m1_pin, GPIO_PIN_RESET);
+
+    // Initialize UART
+    if (!UartRaw_Init(uart)) {
+        return false;
+    }
+
+    return true;
+}
+
+void E22_Process(E22_Handle_t* h)
+{
+    if (h == NULL) {
+        return;
+    }
+
+    // Process UART (handles DMA/IDLE and TX queue)
+    UartRaw_Process(h->uart);
+
+    // RX state machine
+    e22_rx_process(h);
+
+    uint32_t now = HAL_GetTick();
+
+    // Heartbeat timeout check
+    if (h->link_established && h->heartbeat_active) {
+        if (now - h->last_heartbeat_ms > h->heartbeat_timeout_ms) {
+            h->heartbeat_active = false;
+            h->stats.hb_lost++;
+            if (h->callbacks.on_heartbeat_lost) {
+                h->callbacks.on_heartbeat_lost(h->callbacks.user_ctx);
+            }
+            // Auto-reconnect: start handshake
+            E22_StartHandshake(h);
+        }
+    }
+
+    // Periodic heartbeat SEND
+    if (h->link_established && h->heartbeat_active) {
+        if (now - h->last_sent_heartbeat_ms > h->heartbeat_period_ms) {
+            E22_SendHeartbeat(h);
+            h->last_sent_heartbeat_ms = now;
+        }
+    }
+}
+
+/* ============================================================================
+ * Additional Public API Functions (stubs for referenced functions)
+ * ============================================================================ */
+
+bool E22_StartHandshake(E22_Handle_t* h)
+{
+    if (h == NULL || h->uart == NULL) {
+        return false;
+    }
+
+    uint8_t tx_buf[64];
+    E22_Telemetry_t dummy_tel = {0};
+    uint16_t tx_len = e22_build_packet(tx_buf, sizeof(tx_buf), E22_MSG_PING, h->tx_sequence++, &dummy_tel, h->encoding);
+    if (tx_len == 0) {
+        return false;
+    }
+
+    return UartRaw_Send(h->uart, tx_buf, tx_len);
+}
+
+bool E22_SendHeartbeat(E22_Handle_t* h)
+{
+    if (h == NULL || h->uart == NULL) {
+        return false;
+    }
+
+    // CRC_ECHO as heartbeat - send with current sequence and a dummy CRC
+    // The actual CRC_ECHO format expects orig_sequence and orig_crc
+    // For heartbeat, we send our current sequence
+    uint8_t tx_buf[64];
+    uint16_t tx_len = e22_build_crc_echo_packet(tx_buf, sizeof(tx_buf), h->tx_sequence, 0);
+    if (tx_len == 0) {
+        return false;
+    }
+
+    h->tx_sequence++;
+    return UartRaw_Send(h->uart, tx_buf, tx_len);
+}
