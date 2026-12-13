@@ -24,6 +24,7 @@
 /* USER CODE BEGIN Includes */
 #include "HMI_Display.h"
 #include "I2C_Driver.h"
+#include "AT24CS64_Driver.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/

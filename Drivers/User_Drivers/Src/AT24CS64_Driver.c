@@ -1,9 +1,10 @@
 #include "AT24CS64_Driver.h"
 #include <string.h>
 
-static void at24_i2c_callback(bool ok, void *arg);  // Forward declaration
 static void at24_write_page_complete(bool ok, void *arg);
 static void at24_verify_complete(bool ok, void *arg);
+static void at24_erase_page_complete(bool ok, void *arg);
+static void at24_erase_verify_complete(bool ok, void *arg);
 
 bool AT24_Init(AT24_Handle_t *dev, I2C_HandleTypeDef *hi2c, bool verify_after_write)
 {
