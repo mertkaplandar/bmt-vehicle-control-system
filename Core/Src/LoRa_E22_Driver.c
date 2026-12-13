@@ -557,3 +557,56 @@ bool E22_SendTelemetry(E22_Handle_t* h, const E22_Telemetry_t* telemetry)
     }
     return ok;
 }
+
+/* ============================================================================
+ * Helper API Functions
+ * ============================================================================ */
+
+bool E22_IsLinked(const E22_Handle_t* h)
+{
+    if (h == NULL) {
+        return false;
+    }
+    return h->link_established;
+}
+
+bool E22_IsHeartbeatActive(const E22_Handle_t* h)
+{
+    if (h == NULL) {
+        return false;
+    }
+    return h->heartbeat_active;
+}
+
+void E22_SetEncoding(E22_Handle_t* h, E22_Encoding_t encoding)
+{
+    if (h == NULL) {
+        return;
+    }
+    h->encoding = encoding;
+}
+
+void E22_SetHeartbeatTiming(E22_Handle_t* h, uint32_t period_ms, uint32_t timeout_ms)
+{
+    if (h == NULL) {
+        return;
+    }
+    h->heartbeat_period_ms = period_ms;
+    h->heartbeat_timeout_ms = timeout_ms;
+}
+
+void E22_GetStats(const E22_Handle_t* h, E22_Stats_t* stats)
+{
+    if (h == NULL || stats == NULL) {
+        return;
+    }
+    memcpy(stats, &h->stats, sizeof(E22_Stats_t));
+}
+
+void E22_ResetStats(E22_Handle_t* h)
+{
+    if (h == NULL) {
+        return;
+    }
+    memset(&h->stats, 0, sizeof(h->stats));
+}
