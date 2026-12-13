@@ -30,8 +30,8 @@ bool Logger_Init(void) {
     FRESULT fr = f_mount(&USERFatFS, USERPath, 1);
     if (fr != FR_OK) return false;
     uint16_t next = prv_FindNextLogNumber();
-    char filename[13];
-    snprintf(filename, sizeof(filename), "log_%02u.txt", next);
+    char filename[16];
+    snprintf(filename, sizeof(filename), "log_%03u.txt", next);
     fr = f_open(&USERFile, filename, FA_CREATE_ALWAYS | FA_WRITE);
     if (fr != FR_OK) return false;
     g_log_file = &USERFile;
