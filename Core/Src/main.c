@@ -101,7 +101,7 @@ I2C_DrvHandle_t i2c3_drv;
 EEPROM_AT24_Handle_t eeprom_at24_handle;
 
 /* LoRa E22 Driver Handles */
-#include "LoRa_E22_Driver.h"
+#include "LoRa_Com.h"
 #include "UART_Driver.h"
 
 UartRaw_Handle_t uart_raw;

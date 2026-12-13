@@ -1,5 +1,5 @@
-#ifndef LORA_E22_DRV_H
-#define LORA_E22_DRV_H
+#ifndef LORA_COM_H
+#define LORA_COM_H
 
 #include "UART_Driver.h"
 #include <stdint.h>
@@ -8,7 +8,7 @@
 /* ============================================================================
  * CubeMX Configuration Requirements (USER DOCUMENTATION)
  * ============================================================================
- * This driver requires the following CubeMX configuration for proper operation.
+ * This communication layer requires the following CubeMX configuration.
  * These settings must be configured in the .ioc file and regenerated.
  *
  * UART PERIPHERAL (e.g., UART4 or USART2):

@@ -1,4 +1,4 @@
-#include "LoRa_E22_Driver.h"
+#include "LoRa_Com.h"
 #include "UART_Driver.h"
 #include <string.h>
 #include <stdlib.h>
