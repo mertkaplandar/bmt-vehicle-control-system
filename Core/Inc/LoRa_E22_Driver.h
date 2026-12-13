@@ -6,6 +6,44 @@
 #include <stdbool.h>
 
 /* ============================================================================
+ * CubeMX Configuration Requirements (USER DOCUMENTATION)
+ * ============================================================================
+ * This driver requires the following CubeMX configuration for proper operation.
+ * These settings must be configured in the .ioc file and regenerated.
+ *
+ * UART PERIPHERAL (e.g., UART4 or USART2):
+ *   - Mode: Asynchronous
+ *   - Baud Rate: 9600 (or as per E22 module configuration)
+ *   - Word Length: 8 bits
+ *   - Parity: None
+ *   - Stop Bits: 1
+ *   - DMA Settings:
+ *       * Add RX: Circular
+ *       * Buffer Size: 256 (matches UART_RAW_DMA_RX_SIZE in UART_Driver.h)
+ *   - NVIC: UART Global Interrupt Enable
+ *   - DMA: RX DMA request enabled
+ *
+ * M0/M1 GPIO PINS (Mode Control Pins):
+ *   - Pin Mode: GPIO_Output
+ *   - Pull: No Pull
+ *   - Speed: Low
+ *   - Initial Level: Low (Normal mode: M1=0, M0=0)
+ *   - User Labels: M0, M1 (for easy reference in code)
+ *
+ * AUX GPIO PIN (Optional, for busy detection):
+ *   - Pin Mode: GPIO_Input
+ *   - Pull: No Pull
+ *   - User Label: AUX
+ *
+ * CLOCK CONFIGURATION:
+ *   - UART peripheral clock enabled
+ *   - GPIO port clocks enabled (for M0/M1/AUX pins)
+ *
+ * NOTE: USER CODE blocks in main.c are preserved across CubeMX regeneration.
+ *       Add your LoRa initialization and processing code in those blocks.
+ * ============================================================================ */
+
+/* ============================================================================
  * Sabitler
  * ============================================================================ */
 

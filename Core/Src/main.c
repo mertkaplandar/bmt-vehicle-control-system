@@ -99,6 +99,21 @@ I2C_DrvHandle_t i2c3_drv;
 
 /* EEPROM AT24 Handle */
 EEPROM_AT24_Handle_t eeprom_at24_handle;
+
+/* LoRa E22 Driver Handles */
+#include "LoRa_E22_Driver.h"
+#include "UART_Driver.h"
+
+UartRaw_Handle_t uart_raw;
+E22_Handle_t lora;
+
+void hb_lost(void* ctx) {
+    // LED toggle, log, etc.
+    E22_StartHandshake((E22_Handle_t*)ctx);
+}
+void hb_restored(void* ctx) {
+    // LED normal
+}
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -189,6 +204,19 @@ int main(void)
 
   /* EEPROM AT24 Driver Initialization */
   (void)EEPROM_AT24_Init(&eeprom_at24_handle, &hi2c2, true);
+
+  /* LoRa E22 Driver Initialization (UART4 with DMA RX Circular + IDLE IRQ) */
+  UartRaw_Init(&uart_raw, &huart4);
+  E22_Callbacks_t cbs = {.on_heartbeat_lost=hb_lost, .on_heartbeat_restored=hb_restored, .user_ctx=&lora};
+  E22_Init(&lora, &uart_raw, LORA_M0_GPIO_Port, LORA_M0_Pin, LORA_M1_GPIO_Port, LORA_M1_Pin, &cbs);
+  E22_SetHeartbeatTiming(&lora, 1000, 3000);
+  E22_SetEncoding(&lora, E22_ENCODING_FIXED_POINT);
+
+  /* Optional config (run once at boot) */
+  E22_Config_t cfg = {.addh=0x00, .addl=0x01, .netid=0x12, .reg0=0x62, .reg1=0x17, .reg2=0x17, .reg3=0x00};
+  E22_Configure(&lora, &cfg, E22_CONFIG_PERSISTENT);
+
+  E22_StartHandshake(&lora);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -208,6 +236,18 @@ int main(void)
     /* USER CODE BEGIN 3 */
     EEPROM_AT24_Process(&eeprom_at24_handle);
     /* Test operations here */
+
+    /* LoRa E22 Driver Process */
+    UartRaw_Process(&uart_raw);
+    E22_Process(&lora);
+
+    /* Periodic telemetry send (e.g., every 100ms) */
+    static uint32_t last_tx = 0;
+    if (HAL_GetTick() - last_tx > 100) {
+        E22_Telemetry_t tel = {.vehicle_speed=12.5f, .battery_temp=25.0f, .tank_temp=30.0f, .battery_voltage=48.2f};
+        E22_SendTelemetry(&lora, &tel);
+        last_tx = HAL_GetTick();
+    }
 
   }
   /* USER CODE END 3 */
