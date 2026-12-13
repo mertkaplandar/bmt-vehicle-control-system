@@ -439,7 +439,7 @@ bool E22_Init(E22_Handle_t* h, UartRaw_Handle_t* uart,
     HAL_GPIO_WritePin(m1_port, m1_pin, GPIO_PIN_RESET);
 
     // Initialize UART
-    if (!UartRaw_Init(uart)) {
+    if (!UartRaw_Init(uart, uart->huart)) {
         return false;
     }
 

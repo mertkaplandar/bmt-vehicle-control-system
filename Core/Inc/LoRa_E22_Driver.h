@@ -59,6 +59,16 @@ typedef struct {
 } E22_Config_t;
 
 typedef struct {
+    uint32_t tx_ok;
+    uint32_t tx_fail;
+    uint32_t rx_ok;
+    uint32_t rx_crc_err;
+    uint32_t rx_frame_err;
+    uint32_t hb_lost;
+    uint32_t hb_restored;
+} E22_Stats_t;
+
+typedef struct {
     void (*on_heartbeat_lost)(void *user_ctx);
     void (*on_heartbeat_restored)(void *user_ctx);
     void *user_ctx;
@@ -85,17 +95,8 @@ typedef struct {
     uint8_t rx_expected_len;
     uint8_t rx_index;
     uint8_t rx_crc;
+    E22_Stats_t stats;
 } E22_Handle_t;
-
-typedef struct {
-    uint32_t tx_ok;
-    uint32_t tx_fail;
-    uint32_t rx_ok;
-    uint32_t rx_crc_err;
-    uint32_t rx_frame_err;
-    uint32_t hb_lost;
-    uint32_t hb_restored;
-} E22_Stats_t;
 
 /* ============================================================================
  * API Fonksiyon Prototipleri
