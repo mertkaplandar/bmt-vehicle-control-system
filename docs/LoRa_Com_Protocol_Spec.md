@@ -75,31 +75,33 @@ uint8_t crc8(const uint8_t* data, uint16_t len) {
 
 ### 4.1 TELEMETRY (msg_type = 0x01)
 
-#### FIXED_POINT Encoding (Varsayılan, 13 byte payload)
+#### FIXED_POINT Encoding (Varsayılan, 17 byte payload)
 | Offset | Alan | Tip | Boyut | Açıklama |
 |--------|------|-----|-------|----------|
 | 0 | msg_type | uint8_t | 1 | `0x01` |
-| 1-2 | vehicle_speed | int16_t | 2 | m/s × 100 (little-endian) |
-| 3-4 | battery_temp | int16_t | 2 | °C × 100 |
-| 5-6 | tank_temp | int16_t | 2 | °C × 100 |
-| 7-8 | battery_voltage | int16_t | 2 | V × 100 |
-| 9-10 | sequence | uint16_t | 2 | Paket sıra no |
-| 11-12 | reserved | uint8_t[2] | 2 | Gelecek için ayrıldı |
+| 1-4 | **timestamp** | uint32_t | 4 | ms cinsinden sistem uptime (HAL_GetTick, LE) |
+| 5-6 | vehicle_speed | int16_t | 2 | m/s × 100 (little-endian) |
+| 7-8 | battery_temp | int16_t | 2 | °C × 100 |
+| 9-10 | tank_temp | int16_t | 2 | °C × 100 |
+| 11-12 | battery_voltage | int16_t | 2 | V × 100 |
+| 13-14 | sequence | uint16_t | 2 | Paket sıra no |
+| 15-16 | reserved | uint8_t[2] | 2 | Gelecek için ayrıldı |
 
-**Toplam Payload: 13 byte** → **Paket: 16 byte** (HEADER + 13 + CRC + FOOTER)
+**Toplam Payload: 17 byte** → **Paket: 20 byte** (HEADER + 17 + CRC + FOOTER)
 
-#### FLOAT32 Encoding (21 byte payload)
+#### FLOAT32 Encoding (25 byte payload)
 | Offset | Alan | Tip | Boyut |
 |--------|------|-----|-------|
 | 0 | msg_type | uint8_t | 1 |
-| 1-4 | vehicle_speed | float32 | 4 (IEEE754 LE) |
-| 5-8 | battery_temp | float32 | 4 |
-| 9-12 | tank_temp | float32 | 4 |
-| 13-16 | battery_voltage | float32 | 4 |
-| 17-18 | sequence | uint16_t | 2 |
-| 19-20 | reserved | uint8_t[2] | 2 |
+| 1-4 | **timestamp** | uint32_t | 4 (ms, HAL_GetTick, LE) |
+| 5-8 | vehicle_speed | float32 | 4 (IEEE754 LE) |
+| 9-12 | battery_temp | float32 | 4 |
+| 13-16 | tank_temp | float32 | 4 |
+| 17-20 | battery_voltage | float32 | 4 |
+| 21-22 | sequence | uint16_t | 2 |
+| 23-24 | reserved | uint8_t[2] | 2 |
 
-**Toplam Payload: 21 byte** → **Paket: 24 byte**
+**Toplam Payload: 25 byte** → **Paket: 28 byte**
 
 ### 4.2 PING / Handshake (msg_type = 0x02, 13 byte payload)
 | Offset | Alan | Tip | Boyut | Açıklama |
@@ -140,7 +142,7 @@ void encode(float f, uint8_t* buf) { memcpy(buf, &f, 4); }
 float decode(const uint8_t* buf) { float f; memcpy(&f, buf, 4); return f; }
 ```
 - **Hassasiyet:** Tam float precision
-- **Paket büyüklüğü:** 21 byte payload
+- **Paket büyüklüğü:** 25 byte payload (+4 timestamp)
 
 ### Encoding Seçimi
 - **Varsayılan:** `FIXED_POINT` (daha küçük paket, yeterli hassasiyet)
@@ -404,11 +406,17 @@ void send_crc_echo(uint16_t orig_seq, uint8_t orig_crc) {
 ```c
 void parse_telemetry(const uint8_t* payload) {
     // payload[0] = msg_type (0x01)
-    int16_t vs = (int16_t)(payload[1] | (payload[2] << 8));
-    int16_t bt = (int16_t)(payload[3] | (payload[4] << 8));
-    int16_t tt = (int16_t)(payload[5] | (payload[6] << 8));
-    int16_t bv = (int16_t)(payload[7] | (payload[8] << 8));
-    uint16_t seq = (uint16_t)(payload[9] | (payload[10] << 8));
+    // payload[1-4] = timestamp (uint32_t, LE)
+    uint32_t timestamp = (uint32_t)payload[1] |
+                         ((uint32_t)payload[2] << 8) |
+                         ((uint32_t)payload[3] << 16) |
+                         ((uint32_t)payload[4] << 24);
+    
+    int16_t vs = (int16_t)(payload[5] | (payload[6] << 8));
+    int16_t bt = (int16_t)(payload[7] | (payload[8] << 8));
+    int16_t tt = (int16_t)(payload[9] | (payload[10] << 8));
+    int16_t bv = (int16_t)(payload[11] | (payload[12] << 8));
+    uint16_t seq = (uint16_t)(payload[13] | (payload[14] << 8));
     
     float vehicle_speed = vs / 100.0f;
     float battery_temp  = bt / 100.0f;
@@ -416,8 +424,8 @@ void parse_telemetry(const uint8_t* payload) {
     float battery_volt  = bv / 100.0f;
     
     // Seri port / JSON / App protokolüne paketle
-    printf("TEL: speed=%.2f bat_temp=%.2f tank_temp=%.2f volt=%.2f seq=%u\n",
-           vehicle_speed, battery_temp, tank_temp, battery_volt, seq);
+    printf("TEL: ts=%lu speed=%.2f bat_temp=%.2f tank_temp=%.2f volt=%.2f seq=%u\n",
+           timestamp, vehicle_speed, battery_temp, tank_temp, battery_volt, seq);
 }
 ```
 
