@@ -1,30 +1,75 @@
-# IDE & build artifacts
-/.settings/
-/Debug/
-/Release/
-/.metadata/
-.cproject
-.mxproject
-
-# CubeMX generated (regenerated from .ioc)
-/Middlewares/
-/FATFS/App/fatfs.h
-/FATFS/Target/ffconf.h
-/FATFS/Target/user_diskio.h
-
+# ---------------------------------------------------------------------------
 # Build output
+# ---------------------------------------------------------------------------
+Debug/
+Release/
+build/
 *.o
 *.d
 *.su
 *.elf
+*.bin
+*.hex
 *.map
 *.list
-*.hex
-*.bin
+*.a
+*.out
 
-# Local workspace
-/.superpowers/
-/docs/superpowers/
+# ---------------------------------------------------------------------------
+# STM32CubeIDE / Eclipse
+# ---------------------------------------------------------------------------
+.metadata/
+.settings/
+.mxproject.bak
+*.bak
+.*.swp
+*.launch.bak
 
-# Log files
+# NOT ignored on purpose (required to reproduce build / regenerate code):
+#   fw/.project   fw/.cproject   fw/.mxproject
+#   fw/*.ioc      fw/*.ld        fw/*.launch
+
+# ---------------------------------------------------------------------------
+# KiCad
+# ---------------------------------------------------------------------------
+*.kicad_prl
+*-backups/
+*.lck
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*~[0-9]~
+*~history~
+hw/.history/
+*_autosave-*
+*-save.zip
+*.kicad_wks.bak
+*_local*
+*_autosave*
+*-libraries*
+fp-info-cache
+*.dsn
+*.ses
+# FreeRouting
+*freerouting*.dsn
+*freerouting*.ses
+# KiCad exports that are written by scripts (keep committed exports listed below)
+hw/exports/*.png
+hw/exports/*.svg
+
+# ---------------------------------------------------------------------------
+# Agent / tool scratch
+# ---------------------------------------------------------------------------
+.superpowers/
+docs/superpowers/
+opencode.json
+*.local.md
+
+# ---------------------------------------------------------------------------
+# OS / editor junk
+# ---------------------------------------------------------------------------
+Thumbs.db
+Desktop.ini
+.DS_Store
 *.log
+.vscode/
+*.pdf.gz
