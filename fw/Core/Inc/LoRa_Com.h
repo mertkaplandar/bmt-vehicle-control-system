@@ -11,17 +11,17 @@
  * This communication layer requires the following CubeMX configuration.
  * These settings must be configured in the .ioc file and regenerated.
  *
- * UART PERIPHERAL (e.g., UART4 or USART2):
+ * UART PERIPHERAL (USART1 / PA9 TX, PA10 RX on J13.4/J13.5):
  *   - Mode: Asynchronous
- *   - Baud Rate: 9600 (or as per E22 module configuration)
+ *   - Baud Rate: 9600 8N1 (E22 REG0 = 0x62 ile uyumlu; main.c USER CODE 2'de ayarlanır)
  *   - Word Length: 8 bits
  *   - Parity: None
  *   - Stop Bits: 1
- *   - DMA Settings:
- *       * Add RX: Circular
- *       * Buffer Size: 256 (matches UART_RAW_DMA_RX_SIZE in UART_Driver.h)
- *   - NVIC: UART Global Interrupt Enable
- *   - DMA: RX DMA request enabled
+ *   - DMA Settings (opsiyonel):
+ *       * Monitör .ioc'inde USART1 DMA'sı yoktur; UartRaw bu örnekte IT (kesme) moduna
+ *         düşer. DMA eklenirse RX: Circular, 256 B (UART_RAW_DMA_RX_SIZE) kullanılır.
+ *   - NVIC: USART1 global interrupt etkin olmalı (main.c USER CODE 2'de açılır,
+ *           USART1_IRQHandler stm32f4xx_it.c USER CODE 1'dedir).
  *
  * M0/M1 GPIO PINS (Mode Control Pins):
  *   - Pin Mode: GPIO_Output

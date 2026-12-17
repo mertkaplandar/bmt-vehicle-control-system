@@ -77,7 +77,7 @@ bool EEPROM_AT24_Read(EEPROM_AT24_Handle_t *dev, uint16_t mem_addr, uint8_t *dat
     if (!dev || !data || len == 0) return false;
     if (mem_addr + len > EEPROM_AT24_CAPACITY) return false;
     if (dev->operation_pending) return false;  // Reject concurrent operations
-    if (dev->wp_pin_enabled && EEPROM_AT24_IsWriteProtected(dev)) return false;  // Read allowed even when WP
+    /* Read AT24'te WP pininden bağımsızdır (yalnız yazma/erase kilitlenir). */
     
     dev->operation_pending = true;
     dev->read_dst = data;
@@ -102,19 +102,24 @@ static void eeprom_at24_write_page_complete(bool ok, void *arg)
         return;
     }
     
-    /* Check if write verification needed */
-    if (dev->verify_after_write && !dev->is_erase_op) {
+    /* Check if write verification needed (doğrulama okuması zaten yapıldıysa tekrar kuyruklama) */
+    if (dev->verify_after_write && !dev->is_erase_op && !dev->verify_phase) {
+        dev->verify_phase = true;
+        uint16_t vlen = dev->verify_len;
+        uint16_t vaddr = (uint16_t)(dev->current_mem_addr - vlen);
         /* Queue read-back verification */
         bool rv = I2C_Drv_Master_MemRead(&dev->i2c_drv, EEPROM_AT24_I2C_ADDR_WRITE, 
-                                         dev->current_mem_addr - dev->verify_buffer[0], 2,
-                                         dev->verify_buffer, dev->verify_buffer[0],
+                                         vaddr, 2,
+                                         dev->verify_buffer, vlen,
                                          eeprom_at24_verify_complete, dev);
         if (!rv) {
+            dev->verify_phase = false;
             dev->operation_pending = false;
             if (dev->user_callback) dev->user_callback(EEPROM_AT24_ERR_TIMEOUT, dev->user_arg);
         }
         return;
     }
+    dev->verify_phase = false;
     
     /* More data to write? */
     if (dev->remaining_len > 0) {
@@ -135,7 +140,7 @@ static void eeprom_at24_write_page_complete(bool ok, void *arg)
         dev->current_mem_addr += chunk;
         dev->write_src += chunk;
         dev->remaining_len -= chunk;
-        dev->verify_buffer[0] = chunk;  // Store chunk size for verification
+        dev->verify_len = chunk;  // Store chunk size for verification
         return;
     }
     
@@ -147,15 +152,17 @@ static void eeprom_at24_write_page_complete(bool ok, void *arg)
 static void eeprom_at24_verify_complete(bool ok, void *arg)
 {
     EEPROM_AT24_Handle_t *dev = (EEPROM_AT24_Handle_t *)arg;
-    uint16_t chunk = dev->verify_buffer[0];
+    uint16_t chunk = dev->verify_len;
     
-    if (!ok || memcmp(dev->verify_buffer, dev->write_src - chunk, chunk) != 0) {
+    if (!ok || chunk == 0U || memcmp(dev->verify_buffer, dev->write_src - chunk, chunk) != 0) {
+        dev->verify_phase = false;
         dev->operation_pending = false;
         if (dev->user_callback) dev->user_callback(EEPROM_AT24_ERR_VERIFY_FAILED, dev->user_arg);
         return;
     }
     
-    /* Continue with next chunk or finish */
+    /* Continue with next chunk or finish; verify_phase=true iken write_page_complete
+     * doğrulama dalına tekrar girmez. */
     eeprom_at24_write_page_complete(true, dev);
 }
 
@@ -174,11 +181,12 @@ bool EEPROM_AT24_Write(EEPROM_AT24_Handle_t *dev, uint16_t mem_addr, const uint8
     dev->user_callback = cb;
     dev->user_arg = arg;
     dev->is_erase_op = false;
+    dev->verify_phase = false;
     
     /* Calculate first chunk (to page boundary) */
     uint16_t page_remaining = EEPROM_AT24_PAGE_SIZE - (mem_addr % EEPROM_AT24_PAGE_SIZE);
     uint16_t chunk = (len < page_remaining) ? len : page_remaining;
-    dev->verify_buffer[0] = chunk;
+    dev->verify_len = chunk;
     
     bool ok = I2C_Drv_Master_MemWrite(&dev->i2c_drv, EEPROM_AT24_I2C_ADDR_WRITE,
                                       mem_addr, 2, data, chunk,
@@ -205,17 +213,20 @@ static void eeprom_at24_erase_page_complete(bool ok, void *arg)
         return;
     }
     
-    if (dev->verify_after_write) {
+    if (dev->verify_after_write && !dev->verify_phase) {
+        dev->verify_phase = true;
         bool rv = I2C_Drv_Master_MemRead(&dev->i2c_drv, EEPROM_AT24_I2C_ADDR_WRITE,
-                                         dev->current_mem_addr - EEPROM_AT24_PAGE_SIZE, 2,
+                                         (uint16_t)(dev->current_mem_addr - EEPROM_AT24_PAGE_SIZE), 2,
                                          dev->verify_buffer, EEPROM_AT24_PAGE_SIZE,
                                          eeprom_at24_erase_verify_complete, dev);
         if (!rv) {
+            dev->verify_phase = false;
             dev->operation_pending = false;
             if (dev->user_callback) dev->user_callback(EEPROM_AT24_ERR_TIMEOUT, dev->user_arg);
         }
         return;
     }
+    dev->verify_phase = false;
     
     if (dev->remaining_len > 0) {
         bool rv = I2C_Drv_Master_MemWrite(&dev->i2c_drv, EEPROM_AT24_I2C_ADDR_WRITE,
@@ -242,6 +253,7 @@ static void eeprom_at24_erase_verify_complete(bool ok, void *arg)
     EEPROM_AT24_Handle_t *dev = (EEPROM_AT24_Handle_t *)arg;
     
     if (!ok) {
+        dev->verify_phase = false;
         dev->operation_pending = false;
         if (dev->user_callback) dev->user_callback(EEPROM_AT24_ERR_TIMEOUT, dev->user_arg);
         return;
@@ -249,12 +261,14 @@ static void eeprom_at24_erase_verify_complete(bool ok, void *arg)
     
     for (uint16_t i = 0; i < EEPROM_AT24_PAGE_SIZE; i++) {
         if (dev->verify_buffer[i] != 0xFF) {
+            dev->verify_phase = false;
             dev->operation_pending = false;
             if (dev->user_callback) dev->user_callback(EEPROM_AT24_ERR_VERIFY_FAILED, dev->user_arg);
             return;
         }
     }
     
+    /* verify_phase=true: erase_page_complete doğrulamayı tekrar kuyruklamaz */
     eeprom_at24_erase_page_complete(true, dev);
 }
 
@@ -274,6 +288,7 @@ bool EEPROM_AT24_EraseAll(EEPROM_AT24_Handle_t *dev, EEPROM_AT24_Callback_t cb, 
     dev->user_callback = cb;
     dev->user_arg = arg;
     dev->is_erase_op = true;
+    dev->verify_phase = false;
     
     bool ok = I2C_Drv_Master_MemWrite(&dev->i2c_drv, EEPROM_AT24_I2C_ADDR_WRITE,
                                       0, 2, eeprom_at24_erase_page, EEPROM_AT24_PAGE_SIZE,

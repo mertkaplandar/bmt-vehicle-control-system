@@ -50,18 +50,49 @@ DWORD get_fattime(void)
   uint16_t year = 2026;
   uint8_t month = 1, day = 1, hour = 0, min = 0, sec = 0;
 
-  // Add days/seconds (86400 sec/day, ignore leap years for logs)
-  day += t / 86400;
-  t %= 86400;
-  hour = t / 3600;
-  t %= 3600;
-  min = t / 60;
-  sec = t % 60;
+  /* g_boot_seconds: 2026-01-01 00:00:00'dan bu yana geçen saniye */
+  uint32_t days = t / 86400U;
+  t %= 86400U;
+  hour = (uint8_t)(t / 3600U);
+  t %= 3600U;
+  min = (uint8_t)(t / 60U);
+  sec = (uint8_t)(t % 60U);
 
-  // Clamp month/day (simplified: 31 days/month)
-  while (day > 31) { day -= 31; month++; if (month > 12) { month = 1; year++; } }
+  while (1)
+  {
+    bool leap = ((year % 4U) == 0U && (year % 100U) != 0U) || ((year % 400U) == 0U);
+    uint32_t days_in_year = leap ? 366U : 365U;
+    if (days < days_in_year)
+    {
+      break;
+    }
+    days -= days_in_year;
+    year++;
+  }
 
-  return ((year - 1980) << 25) | (month << 21) | (day << 16) | (hour << 11) | (min << 5) | (sec >> 1);
+  static const uint8_t month_days[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+  while (1)
+  {
+    uint8_t dim = month_days[month - 1U];
+    if (month == 2U)
+    {
+      bool leap = ((year % 4U) == 0U && (year % 100U) != 0U) || ((year % 400U) == 0U);
+      if (leap)
+      {
+        dim = 29U;
+      }
+    }
+    if (days < dim)
+    {
+      break;
+    }
+    days -= dim;
+    month++;
+  }
+  day = (uint8_t)(days + 1U);
+
+  return ((uint32_t)(year - 1980U) << 25) | ((uint32_t)month << 21) | ((uint32_t)day << 16) |
+         ((uint32_t)hour << 11) | ((uint32_t)min << 5) | (uint32_t)(sec >> 1);
   /* USER CODE END get_fattime */
 }
 

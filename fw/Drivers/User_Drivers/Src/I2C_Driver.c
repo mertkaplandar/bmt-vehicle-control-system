@@ -656,6 +656,7 @@ static void prv_MasterRxComplete(I2C_HandleTypeDef *hi2c)
     }
 }
 
+#if !I2C_DRV_USE_DMA
 void HAL_I2C_MasterTxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
     prv_MasterTxComplete(hi2c);
@@ -675,6 +676,7 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
     prv_MasterRxComplete(hi2c);
 }
+#endif /* !I2C_DRV_USE_DMA */
 
 /* ========================================================================= */
 /* HAL Error Callback Implementation                                         */
@@ -823,7 +825,8 @@ void HAL_I2C_AddrCallback(I2C_HandleTypeDef *hi2c, uint8_t TransferDirection, ui
     }
 }
 
-/* Slave TX complete callback */
+#if !I2C_DRV_USE_DMA
+/* Slave TX complete callback (IT mode) */
 void HAL_I2C_SlaveTxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
     I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
@@ -835,7 +838,7 @@ void HAL_I2C_SlaveTxCpltCallback(I2C_HandleTypeDef *hi2c)
     drv->slave_cb(I2C_EV_TX_DONE, NULL, 0, drv->slave_cb_arg);
 }
 
-/* Slave RX complete callback */
+/* Slave RX complete callback (IT mode) */
 void HAL_I2C_SlaveRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
     I2C_DrvHandle_t *drv = prv_FindDrv(hi2c);
@@ -887,6 +890,7 @@ void HAL_I2C_SlaveRxCpltCallback(I2C_HandleTypeDef *hi2c)
         prv_StartSlaveRx(drv);
     }
 }
+#endif /* !I2C_DRV_USE_DMA */
 
 /* Listen complete callback - re-enable listen mode if still in slave mode */
 void HAL_I2C_ListenCpltCallback(I2C_HandleTypeDef *hi2c)

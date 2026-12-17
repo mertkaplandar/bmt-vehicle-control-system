@@ -83,36 +83,32 @@ callback `cb(drv, ok)` çağrılır. Callback içinden yeni iş başlatmak güve
   tamponu kullanılmamalıdır (`SPI_Driver.h:80`). `uint16_t len` nedeniyle tek
   transfer üst sınırı 65535 bayttır (`SPI_Driver.h:10-11`).
 
-## 5. Entegrasyon Bulguları `[DOĞRULANMALI]`
+## 5. Entegrasyon Bulguları (Doğrulandı)
 
-1. **HAL callback yönlendirmesi yok:** `Core/Src` ve `Core/Inc` genelinde
-   `HAL_SPI_TxRxCpltCallback`, `HAL_SPI_TxCpltCallback`, `HAL_SPI_RxCpltCallback`,
-   `HAL_SPI_ErrorCallback` tanımı veya `SpiRaw_*Callback` çağrısı bulunamadı;
-   yalnız `SPI_Driver.c:383-423` tanımları var. Bu haliyle DMA/SPI tamamlanması
-   `prv_Complete`'e ulaşmaz; `SpiRaw_Process` timeout'a kadar bekler ve
-   `SpiRaw_Abort` çağırır.
-2. **`SD_Tools` NULL argümanları:** `SD_Tools.c:187` okumada `tx=NULL`,
-   `SD_Tools.c:212` yazmada `rx=NULL` ile `SpiRaw_TransmitReceiveAsync` çağırır;
-   `prv_StartJob` TXRX için her iki tamponu da zorunlu tutar
-   (`SPI_Driver.c:87-92`) → çağrı anında `false` döner.
+1. **HAL callback yönlendirmesi eklendi:** `main.c:1022-1040` (USER CODE 4)
+   `HAL_SPI_TxRxCpltCallback`/`TxCpltCallback`/`RxCpltCallback`/`ErrorCallback`
+   `SpiRaw_TxRxCpltCallback(&g_spi, hspi)` vb. çağırır. `g_spi` `user_diskio.c:40`
+   global (extern) olarak tanımlı; `SpiRaw_*Callback` guard'ları `drv==NULL ||
+   hspi != drv->hspi` kontrolüyle güvenli (`SPI_Driver.c:383-423`).
+2. **`SD_Tools` NULL argümanları düzeltildi:** `SD_Tools.c:38-42` static dummy
+   tamponlar `s_spi_dummy_tx[514]`, `s_spi_dummy_rx[514]` eklendi (512 B sektör + 2 B
+   CRC). `prv_SpiXferBlocking` içinde `tx=NULL` → 0xFF dummy TX, `rx=NULL` → dummy RX
+   yönlendirilir; `len > 514` kontrolü (`SD_Tools.c:91-94`). Okuma/yazma/CRC
+   transferleri artık `SpiRaw_TransmitReceiveAsync` çağırır ve `false` dömez.
 3. **SPI3 DMA/NVIC:** `.ioc`'ta DMA1_Stream0/7 ve NVIC'leri etkin; `SPI3_IRQn`
    etkin (`.ioc:171-174,182`).
 4. **CS çakışması:** `.ioc`'ta PA15 `SPI3_NSS` işaretli (`SPI3` donanım NSS soft),
    `main.h:101-103` ile aynı pin `SD_CS_Pin` olarak kullanılıyor; `SpiRaw_Init`
-   `user_diskio.c:78`'de bu pinle çağrılır.
+   `user_diskio.c:78`'de bu pinle çağrılır. PA15 `SPI_NSS_SOFT` modunda.
 5. **Prescaler değişimi:** `SD_Init` başlatma komutlarından sonra
    `SpiRaw_SetPrescaler(SPI_BAUDRATEPRESCALER_4)` çağırır (`SD_Tools.c:379-382`);
-   bu, SPI3 için APB1 42 MHz / 4 = 10.5 MHz'e karşılık gelir (kod yorumunda
-   "21 MHz" yazılıdır, hesaplama farkı `[DOĞRULANMALI]` — APB1 42 MHz varsayımıyla
-   /4 = 10.5 MHz).
+   bu, SPI3 için APB1 42 MHz / 4 = **10.5 MHz**'e karşılık gelir (eski yorum
+   "21 MHz" yanlıştı; düzeltildi). Başlangıç prescaler 128 ≈ 328 kHz.
 
 ## 6. Açık Sorular
 
-- `HAL_SPI_*Callback` → `SpiRaw_*Callback` yönlendirmeleri `main.c` veya
-  `stm32f4xx_hal_msp.c` içine eklenecek mi? (Eklenecekse `hspi3` örneği ile
-  eşleşen `SpiRaw_Handle_t` erişimi gerekir.) `[DOĞRULANMALI]`
-- `SD_Tools`'un `tx=NULL`/`rx=NULL` kullanımı `SpiRaw`'a uyacak şekilde mi
-  düzeltilecek, yoksa `SpiRaw_TransmitReceiveAsync`'e eksik taraf için dahili
-  dummy tampon desteği mi eklenecek? `[DOĞRULANMALI]`
 - `SpiRaw_Abort` içindeki `HAL_SPI_Abort` çağrısı gerçekten ~25 ms bloklayabiliyor
   mu; SD erişim gecikmesi bütçesinde kabul edilebilir mi? `[DOĞRULANMALI]`
+- `g_spi` global tanımı `user_diskio.c`'de; `main.c` `extern` bildirimi ile
+  erişiyor. Modülerlik için `user_diskio.h` içine `extern` eklenebilir mi?
+  `[DOĞRULANMALI]`

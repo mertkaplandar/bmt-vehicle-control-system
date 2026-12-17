@@ -451,8 +451,9 @@ bool E22_Init(E22_Handle_t* h, UartRaw_Handle_t* uart,
     HAL_GPIO_WritePin(m0_port, m0_pin, GPIO_PIN_RESET);
     HAL_GPIO_WritePin(m1_port, m1_pin, GPIO_PIN_RESET);
 
-    // Initialize UART
-    if (!UartRaw_Init(uart, uart->huart)) {
+    // UART, çağıran tarafından UartRaw_Init() ile önceden başlatılmış olmalı
+    if (uart->huart == NULL)
+    {
         return false;
     }
 

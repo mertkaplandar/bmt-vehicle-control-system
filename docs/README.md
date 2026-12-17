@@ -49,19 +49,43 @@ kanıta dayalı Türkçe dokümantasyonudur.
 - **Yeniden üretilen çıktılar:** `hw/exports/bom.csv` ve `hw/exports/schematic.pdf`
   `scripts/export-docs.ps1` ile `kicad-cli` kullanılarak üretilir.
 
-## Bilinen statik bulgular (özet)
+## Bilinen statik bulgular (özet) — **çoğu çözüldü**
 
 Ayrıntılar ilgili modül notlarında ve `firmware/architecture.md` "Entegrasyon
 Bulguları" bölümündedir. Hepsi statik kod incelemesi sonucudur ve hedefte
-doğrulanmalıdır (`[DOĞRULANMALI]`):
+doğrulanmalıdır (`[DOĞRULANMALI]` = donanım/kullanıcı kararı gerektiren):
 
-1. **UART4 / LoRa hattı:** `.ioc`'ta UART4 için DMA ve NVIC UART4 kesmesi yok;
-   `stm32f4xx_it.c` içinde `UART4_IRQHandler` yok; HAL UART TX/Error callback'leri
-   yalnız `HMI_Display` (USART2) hattına yönlendirilmiş (`main.c:976-984`).
-2. **SPI3 / SD:** `SpiRaw_*Callback` fonksiyonları hiçbir `HAL_SPI_*` callback'inden
-   çağrılmıyor; `SD_Tools` zaman aşımına kadar bekliyor olabilir.
-3. **I2C:** `stm32f4xx_it.c` EV/ER kesmeleri `HAL_I2C_*_IRQHandler`'ı iki kez çağırıyor;
-   `I2C_DRV_USE_DMA=1` dalında sembol çakışmaları var; I2C2 için iki ayrı handle aynı
-   registry'yi paylaşıyor.
-4. **EEPROM_AT24:** `verify_after_write=true` (main.c:206) ile doğrulama akışında
-   `verify_buffer[0]`'ın okunan veriyle ezilmesi ve döngüye girme riski.
+1. **LoRa / USART1 (çözüldü):** LoRa modülü **USART1** (PA9/PA10, J13.4/J13.5)
+   üzerindedir; UART4 (PA0/PA1, J4) ayrı konnektördür. USART1 DMA yok → `UartRaw`
+   IT modunda çalışır (`HAL_UART_Receive_IT`/`Transmit_IT`). `USART1_IRQHandler`
+   `stm32f4xx_it.c:434-437`, NVIC `main.c:230` etkinleştirildi. Callback
+   yönlendirmesi `main.c:1005-1020` hem `HMI_Display` hem `UartRaw`'a. Baud 9600
+   `main.c:224-228` ayarlandı (E22 REG0=0x62 uyumu **donanımda onaylandı**).
+
+2. **SPI3 / SD (çözüldü):** `main.c:1022-1040` `HAL_SPI_*Callback` →
+   `SpiRaw_*Callback(&g_spi, hspi)`. `SD_Tools.c:38-42` dummy tamponlarla
+   `tx=NULL`/`rx=NULL` düzeltildi. SPI3 prescaler /4 = **10.5 MHz** (eski yorum
+   21 MHz düzeltildi).
+
+3. **I2C (çözüldü):** `stm32f4xx_it.c` I2C1/2/3 EV/ER handler'ları **yalnız**
+   `I2C_Drv_EV/ER_IRQHandler` çağırır (ikinci HAL çağrısı kaldırıldı). I2C2 için
+   tek handle `eeprom_at24_handle.i2c_drv`; `i2c2_drv` kaldırıldı. NVIC
+   `main.c:204-217` kodla etkinleştirildi. `I2C_DRV_USE_DMA=1` dalı callback
+   çakışmaları nedeniyle **desteklenmiyor**; IT modu baz alınır.
+
+4. **EEPROM_AT24 (çözüldü):** `verify_len` + `verify_phase` eklendi; `verify_buffer[0]`
+   veri/uzunluk çakışması giderildi; doğrulama döngüsü `verify_phase` ile engellendi.
+   Read WP kontrolü kaldırıldı (yalnız yazma/silme kilitlenir).
+
+5. **FATFS zaman tabanı (çözüldü):** `FatFS_TimeTick()` `main.c:265` ana döngüde
+   çağrılıyor; `get_fattime()` gerçek takvim (yıl/ay/gün, artık yıl) döndürüyor.
+
+6. **Açık / Donanım onayı gerekenler (kullanıcı kararlarıyla çözüldü):**
+   - PC13 INT_LED: Şu an bağlı değil, ileride LED eklenecek (bağsız kalabilir).
+   - PD10 LORA_AUX: `GPIO_Input` olarak değiştirildi (E22 busy çıkışı okunacak).
+   - ADC konnektörler: `.ioc` ile uyuşuyor (etiket farkı cosmetic).
+   - EEPROM WP pini: GND'ye çekili — yazma koruması **yok**, `InitWithWP` kullanılmayacak.
+   - SD kart: Klasik micro SD (SDHC) hedef; CSD çalışma anında teyit edilecek.
+   - E22 9600 8N1: Donanımda onaylandı (`REG0=0x62`).
+   - SPI3 10.5 MHz: SD kart ile çalışırken osiloskop ile doğrulanacak.
+   - SD_Logger: Henüz entegre edilmedi; driver/katmanlar tamamlandıktan sonra `main.c`'ye eklenecek.

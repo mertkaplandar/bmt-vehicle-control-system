@@ -58,7 +58,6 @@ extern I2C_HandleTypeDef hi2c1;
 extern I2C_HandleTypeDef hi2c2;
 extern I2C_HandleTypeDef hi2c3;
 extern I2C_DrvHandle_t i2c1_drv;
-extern I2C_DrvHandle_t i2c2_drv;
 extern I2C_DrvHandle_t i2c3_drv;
 #if I2C_DRV_USE_DMA
 extern DMA_HandleTypeDef hdma_i2c1_rx;
@@ -89,8 +88,6 @@ extern DMA_HandleTypeDef hdma_i2c3_tx;
 #define RELAY_2_GPIO_Port GPIOE
 #define RELAY_3_Pin GPIO_PIN_13
 #define RELAY_3_GPIO_Port GPIOE
-#define LORA_AUX_Pin GPIO_PIN_10
-#define LORA_AUX_GPIO_Port GPIOD
 #define LORA_M0_Pin GPIO_PIN_11
 #define LORA_M0_GPIO_Port GPIOD
 #define LORA_M1_Pin GPIO_PIN_12

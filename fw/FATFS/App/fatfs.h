@@ -28,7 +28,7 @@
 #include "user_diskio.h" /* defines USER_Driver as external */
 
 /* USER CODE BEGIN Includes */
-
+#include "main.h" /* HAL_GetTick vb. */
 /* USER CODE END Includes */
 
 extern uint8_t retUSER; /* Return value for USER */
@@ -39,7 +39,7 @@ extern FIL USERFile; /* File object for USER */
 void MX_FATFS_Init(void);
 
 /* USER CODE BEGIN Prototypes */
-
+void FatFS_TimeTick(void);
 /* USER CODE END Prototypes */
 #ifdef __cplusplus
 }

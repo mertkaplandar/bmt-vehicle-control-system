@@ -36,7 +36,8 @@
 #include "ff_gen_drv.h"
 
 static SD_Handle_t g_sd;
-static SpiRaw_Handle_t g_spi;
+/* main.c'deki HAL_SPI_* callback yönlendirmesi için global (extern) */
+SpiRaw_Handle_t g_spi;
 /* USER CODE END DECL */
 
 /* Private function prototypes -----------------------------------------------*/

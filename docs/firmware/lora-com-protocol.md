@@ -11,7 +11,7 @@
 | **Modül** | E22-900T22D (veya E22 serisi uyumlu) |
 | **Fiziksel Katman** | LoRa, 900 MHz bandı |
 | **Veri Bağlantı Katmanı** | Özel protokol (LoRa_Com) |
-| **UART Arayüz** | 9600 8N1, DMA RX Circular + IDLE IRQ |
+| **UART Arayüz** | 9600 8N1, USART1 (PA9/PA10), IT RX + IT TX (DMA yok) |
 | **Mod Kontrolü** | M0, M1 pinleri (GPIO Output) |
 | **Endianess** | Little-endian (STM32/ESP32 uyumlu) |
 

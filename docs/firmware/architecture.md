@@ -1,211 +1,211 @@
-# Firmware Mimarisi
+﻿# Firmware Mimarisi
 
-**Kapsam:** `fw/` altındaki STM32F407VGT6 firmware'inin katmanları, bağımlılık
-ilişkileri, başlatma sırası, ana döngü akışı, kesme yönlendirmesi ve entegrasyon
-bulguları.
+**Kapsam:** `fw/` altÄ±ndaki STM32F407VGT6 firmware'inin katmanlarÄ±, baÄŸÄ±mlÄ±lÄ±k
+iliÅŸkileri, baÅŸlatma sÄ±rasÄ±, ana dÃ¶ngÃ¼ akÄ±ÅŸÄ±, kesme yÃ¶nlendirmesi ve entegrasyon
+bulgularÄ±.
 
-**Kanıt kaynakları:** `fw/Core/Src/main.c`, `fw/Core/Src/stm32f4xx_it.c`,
+**KanÄ±t kaynaklarÄ±:** `fw/Core/Src/main.c`, `fw/Core/Src/stm32f4xx_it.c`,
 `fw/Core/Src/stm32f4xx_hal_msp.c`, `fw/BMT_Hidrocar_AKS_STM32F407VGT6.ioc`,
 `fw/Drivers/User_Drivers/{Inc,Src}/*`, `fw/Core/{Inc,Src}/*`, `fw/FATFS/*`.
 
-> Bu kod tabanı **geliştirme aşamasındadır**: `main.c` bir demo/entegrasyon
-> koşumudur, nihai uygulama akışı değildir. Bazı çağrıların dönüş değerleri bilinçli
-> olarak yok sayılır (`(void)...`, ör. `main.c:197,201-203,206`).
+> Bu kod tabanÄ± **geliÅŸtirme aÅŸamasÄ±ndadÄ±r**: `main.c` bir demo/entegrasyon
+> koÅŸumudur, nihai uygulama akÄ±ÅŸÄ± deÄŸildir. BazÄ± Ã§aÄŸrÄ±larÄ±n dÃ¶nÃ¼ÅŸ deÄŸerleri bilinÃ§li
+> olarak yok sayÄ±lÄ±r (`(void)...`, Ã¶r. `main.c:197,201-203,206`).
 
 ## 1. Katmanlar
 
-| Katman | Konum | Örnekler | Sorumluluk |
+| Katman | Konum | Ã–rnekler | Sorumluluk |
 |---|---|---|---|
-| CubeMX/HAL üretimi | `fw/Core/Src`, `fw/Drivers/STM32F4xx_HAL_Driver`, `fw/FATFS`, `fw/Middlewares` | `main.c` (MX init), `stm32f4xx_it.c`, `stm32f4xx_hal_msp.c` | Saat, GPIO, periferik init, kesme vektörleri |
-| Alt seviye sürücüler | `fw/Drivers/User_Drivers/{Inc,Src}` | `CAN_Driver`, `UART_Driver`, `SPI_Driver`, `I2C_Driver` | HAL üzerine kuyruk/ring, durum makinesi, callback, hata kurtarma |
-| Üst katman modüller | `fw/Core/{Inc,Src}` | `HMI_Display`, `CAN_Router`, `EEPROM_AT24`, `LoRa_Com`, `SD_Tools`, `SD_Logger` | Uygulama protokolleri, cihaz yönetimi, dosya/log |
-| FATFS köprüsü | `fw/FATFS/App/fatfs.c`, `fw/FATFS/Target/user_diskio.c` | `USER_Driver` | `SD_Tools` ↔ FatFs diskio |
-| Uygulama koşumu | `fw/Core/Src/main.c:193-252` | demo init/loop | Sürücü ve modülleri bağlar |
+| CubeMX/HAL Ã¼retimi | `fw/Core/Src`, `fw/Drivers/STM32F4xx_HAL_Driver`, `fw/FATFS`, `fw/Middlewares` | `main.c` (MX init), `stm32f4xx_it.c`, `stm32f4xx_hal_msp.c` | Saat, GPIO, periferik init, kesme vektÃ¶rleri |
+| Alt seviye sÃ¼rÃ¼cÃ¼ler | `fw/Drivers/User_Drivers/{Inc,Src}` | `CAN_Driver`, `UART_Driver`, `SPI_Driver`, `I2C_Driver` | HAL Ã¼zerine kuyruk/ring, durum makinesi, callback, hata kurtarma |
+| Ãœst katman modÃ¼ller | `fw/Core/{Inc,Src}` | `HMI_Display`, `CAN_Router`, `EEPROM_AT24`, `LoRa_Com`, `SD_Tools`, `SD_Logger` | Uygulama protokolleri, cihaz yÃ¶netimi, dosya/log |
+| FATFS kÃ¶prÃ¼sÃ¼ | `fw/FATFS/App/fatfs.c`, `fw/FATFS/Target/user_diskio.c` | `USER_Driver` | `SD_Tools` â†” FatFs diskio |
+| Uygulama koÅŸumu | `fw/Core/Src/main.c:193-252` | demo init/loop | SÃ¼rÃ¼cÃ¼ ve modÃ¼lleri baÄŸlar |
 
-## 2. Bağımlılık grafiği (koddan)
+## 2. BaÄŸÄ±mlÄ±lÄ±k grafiÄŸi (koddan)
 
 ```
 main.c
- ├─ HMI_Display ──► UART_Driver (UartRaw) ──► HAL UART/DMA (USART2)
- ├─ CAN_Router  ──► CAN_Driver            ──► HAL CAN (CAN1)
- ├─ I2C_Drv ×3 (i2c1_drv,i2c2_drv,i2c3_drv) ─► HAL I2C (I2C1/2/3)
- ├─ EEPROM_AT24 ──► I2C_Drv (kendi i2c_drv handle'ı) ─► HAL I2C2
- ├─ LoRa_Com    ──► UART_Driver (uart_raw) ──► HAL UART (UART4)
- └─ (FATFS) user_diskio ──► SPI_Driver (SpiRaw) + SD_Tools ──► HAL SPI3/DMA
-        ▲
-        └─ fatfs.c (MX_FATFS_Init, USER_Driver)
+ â”œâ”€ HMI_Display â”€â”€â–º UART_Driver (UartRaw) â”€â”€â–º HAL UART/DMA (USART2)
+ â”œâ”€ CAN_Router  â”€â”€â–º CAN_Driver            â”€â”€â–º HAL CAN (CAN1)
+ â”œâ”€ I2C_Drv Ã—2 (i2c1_drv, i2c3_drv) â”€â–º HAL I2C (I2C1, I2C3)
+ â”œâ”€ EEPROM_AT24 â”€â”€â–º I2C_Drv (kendi i2c_drv handle'Ä±) â”€â–º HAL I2C2
+ â”œâ”€ LoRa_Com    â”€â”€â–º UART_Driver (uart_raw) â”€â”€â–º HAL UART (USART1, IT modu)
+ â””â”€ (FATFS) user_diskio â”€â”€â–º SPI_Driver (SpiRaw) + SD_Tools â”€â”€â–º HAL SPI3/DMA
+        â–²
+        â””â”€ fatfs.c (MX_FATFS_Init, USER_Driver)
 ```
 
-Kanıt: `HMI_Display.c:200-220,331-347`; `CAN_Router.c:44-63`; `EEPROM_AT24.c:12-24,47-51`;
-`LoRa_Com.c:419-460`; `user_diskio.c:38-39,73-82`; `fatfs.c:31-39`.
-`SD_Logger` (`SD_Logger.c:29-67`) tanımlı olmasına rağmen `main.c` içinde çağrılmıyor
-(`grep` ile `SD_Logger_` yalnızca kendi dosyalarında).
+KanÄ±t: `HMI_Display.c:200-220,331-347`; `CAN_Router.c:44-63`; `EEPROM_AT24.c:12-24,47-51`;
+`LoRa_Com.c:419-460`; `user_diskio.c:38-40,73-82`; `fatfs.c:31-39`.
+`SD_Logger` (`SD_Logger.c:29-67`) tanÄ±mlÄ± olmasÄ±na raÄŸmen `main.c` iÃ§inde Ã§aÄŸrÄ±lmÄ±yor
+(`grep` ile `SD_Logger_` yalnÄ±zca kendi dosyalarÄ±nda).
 
-## 3. Sistem saati ve temel yapılandırma
+## 3. Sistem saati ve temel yapÄ±landÄ±rma
 
 - **MCU:** STM32F407VGT6, LQFP100.
-- **HSE 25 MHz → SYSCLK 168 MHz:** `main.c:273-280` PLLM=25, PLLN=336, PLLP=2;
+- **HSE 25 MHz â†’ SYSCLK 168 MHz:** `main.c:273-280` PLLM=25, PLLN=336, PLLP=2;
   `main.c:288-295` AHB /1, APB1 /4 (42 MHz), APB2 /2 (84 MHz), Flash latency 5.
 - **HAL:** STM32Cube FW_F4 V1.28.3 (proje `.ioc` / `AGENTS.md`).
-- **Temel init (`main.c:161-192`):** `HAL_Init` → `SystemClock_Config` → `MX_GPIO_Init`
-  → `MX_DMA_Init` → ADC1/2/3 → CAN1 → I2C1 → I2C3 → SPI1 → SPI3 → UART4 → UART5 →
-  USART1 → USART2 → USART3 → USART6 → I2C2 → `MX_FATFS_Init`.
+- **Temel init (`main.c:161-192`):** `HAL_Init` â†’ `SystemClock_Config` â†’ `MX_GPIO_Init`
+  â†’ `MX_DMA_Init` â†’ ADC1/2/3 â†’ CAN1 â†’ I2C1 â†’ I2C3 â†’ SPI1 â†’ SPI3 â†’ UART4 â†’ UART5 â†’
+  USART1 â†’ USART2 â†’ USART3 â†’ USART6 â†’ I2C2 â†’ `MX_FATFS_Init`.
 
-## 4. Başlatma sırası — kullanıcı kodu (`main.c:193-220`)
+## 4. BaÅŸlatma sÄ±rasÄ± â€” kullanÄ±cÄ± kodu (`main.c:193-248`)
 
-| Sıra | Satır | Çağrı | Not |
+| SÄ±ra | SatÄ±r | Ã‡aÄŸrÄ± | Not |
 |---:|---|---|---|
-| 1 | 194 | `HMI_Display_Init(&huart2)` | USART2 + DMA Stream5/6 |
-| 2 | 197 | `(void)can_driver_init(&hcan1)` | CAN1 timing/filtre/başlatma |
-| 3 | 198 | `CAN_Router_Init(router_devices, 1)` | Cihaz: "Motor", ID 0x201/0x202, hb_index=0, timeout=500 ms (`main.c:76-93`) |
-| 4 | 201-203 | `I2C_Drv_Init(&i2c1/2/3_drv, &hi2c1/2/3)` | 3 ayrı handle |
-| 5 | 206 | `EEPROM_AT24_Init(&eeprom_at24_handle, &hi2c2, true)` | Kendi iç `i2c_drv` handle'ını oluşturur, `verify_after_write=true` |
-| 6 | 209 | `UartRaw_Init(&uart_raw, &huart4)` | LoRa UART hattı |
-| 7 | 210-211 | `E22_Init(&lora, &uart_raw, M0, M1, &cbs)` | `E22_Init` içi `UartRaw_Init`'i tekrar çağırır (`LoRa_Com.c:455`) |
-| 8 | 212 | `E22_SetHeartbeatTiming(&lora, 1000, 3000)` | 1 s periyot / 3 s timeout |
-| 9 | 213 | `E22_SetEncoding(&lora, E22_ENCODING_FIXED_POINT)` | Varsayılan sabit nokta |
-| 10 | 216-217 | `E22_Configure(&lora, &cfg, E22_CONFIG_PERSISTENT)` | addh=0x00, addl=0x01, netid=0x12, reg0=0x62, reg1=0x17, reg2=0x17, reg3=0x00 |
-| 11 | 219 | `E22_StartHandshake(&lora)` | PING paketi |
+| 1 | 197 | `HMI_Display_Init(&huart2)` | USART2 + DMA Stream5/6 |
+| 2 | 200 | `(void)can_driver_init(&hcan1)` | CAN1 timing/filtre/baÅŸlatma |
+| 3 | 201 | `CAN_Router_Init(router_devices, 1)` | Cihaz: "Motor", ID 0x201/0x202, hb_index=0, timeout=500 ms |
+| 4 | 204-217 | I2C1/2/3 NVIC enable + `I2C_Drv_Init(&i2c1/3_drv, &hi2c1/3)` | 2 handle (I2C2 EEPROM kullanÄ±r) |
+| 5 | 220 | `EEPROM_AT24_Init(&eeprom_at24_handle, &hi2c2, true)` | Kendi iÃ§ `i2c_drv` handle'Ä±nÄ± oluÅŸturur, `verify_after_write=true` |
+| 6 | 222-240 | `huart1.Init.BaudRate=9600U` + `HAL_UART_Init(&huart1)`; NVIC USART1 etkinleÅŸtir; `UartRaw_Init(&uart_raw, &huart1)` | LoRa USART1 IT modu (9600 8N1) |
+| 7 | 236-240 | `E22_Init(&lora, &uart_raw, M0, M1, &cbs)` | `E22_Init` `uart->huart==NULL` kontrolÃ¼yle tekrar init etmez |
+| 8 | 241 | `E22_SetHeartbeatTiming(&lora, 1000, 3000)` | 1 s periyot / 3 s timeout |
+| 9 | 242 | `E22_SetEncoding(&lora, E22_ENCODING_FIXED_POINT)` | VarsayÄ±lan sabit nokta |
+| 10 | 245-247 | `E22_Configure(&lora, &cfg, E22_CONFIG_PERSISTENT)` | addh=0x00, addl=0x01, netid=0x12, reg0=0x62, reg1=0x17, reg2=0x17, reg3=0x00 |
+| 11 | 248 | `E22_StartHandshake(&lora)` | PING paketi |
 
-İlgili callback'ler: `hb_lost` → `E22_StartHandshake` (`main.c:110-113`); `hb_restored`
-boş (`main.c:114-116`); router callback'leri `main.c:957-974`.
+Ä°lgili callback'ler: `hb_lost` â†’ `E22_StartHandshake` (`main.c:113-116`); `hb_restored`
+boÅŸ (`main.c:117-119`); router callback'leri `main.c:986-1003`.
 
-## 5. Ana döngü (`main.c:224-252`)
+## 5. Ana dÃ¶ngÃ¼ (`main.c:253-281`)
 
 ```text
 while (1) {
-  HMI_Display_Process();          // USART2 RX parse + 500 ms TX
-  CAN_Router_Process();           // CAN RX kuyruğu + heartbeat
-  I2C_Drv_Process(&i2c1_drv);     // I2C1 master kuyruğu
-  I2C_Drv_Process(&i2c2_drv);     // I2C2 (genel handle)
-  I2C_Drv_Process(&i2c3_drv);     // I2C3
-  EEPROM_AT24_Process(&handle);   // kendi iç i2c_drv'sini process eder
-  UartRaw_Process(&uart_raw);     // LoRa UART TX/RX (tekrar: E22_Process içinde de var)
-  E22_Process(&lora);             // RX state machine + heartbeat + UartRaw_Process
-  her >100 ms: E22_SendTelemetry(sabit demo verisi)  // main.c:245-250
+  HMI_Display_Process();           // USART2 RX parse + 500 ms TX
+  CAN_Router_Process();            // CAN RX kuyruÄŸu + heartbeat
+
+  I2C_Drv_Process(&i2c1_drv);      // I2C1 master kuyruÄŸu
+  I2C_Drv_Process(&i2c3_drv);      // I2C3 master kuyruÄŸu
+
+  FatFS_TimeTick();                // g_boot_seconds sayacÄ± (fatfs.c:100-106)
+  EEPROM_AT24_Process(&eeprom_at24_handle);  // kendi iÃ§ i2c_drv'sini process eder
+
+  UartRaw_Process(&uart_raw);      // LoRa USART1 IT TX kuyruÄŸu (E22_Process iÃ§inde de var)
+  E22_Process(&lora);              // RX state machine + heartbeat + UartRaw_Process
+
+  her >100 ms: E22_SendTelemetry(sabit demo verisi)  // main.c:274-279
 }
 ```
 
-## 6. Kesme (IRQ) haritası
+## 6. Kesme (IRQ) haritasÄ±
 
 `.ioc` NVIC etkin kesmeleri (`fw/BMT_Hidrocar_AKS_STM32F407VGT6.ioc:166-187`):
-SysTick, CAN1_TX/RX0/RX1/SCE, DMA1_Stream0/5/6/7, SPI3, USART2. (I2C EV/ER ve DMA
-kesmeleri `.ioc` NVIC satırlarında listelenmemiş; `stm32f4xx_it.c`'de handler'ları
-vardır `[DOĞRULANMALI]` — NVIC enable durumu `.ioc`'tan teyit edilmeli.)
+SysTick, CAN1_TX/RX0/RX1/SCE, DMA1_Stream0/5/6/7, SPI3, USART2. (I2C EV/ER ve USART1
+kesmeleri `.ioc` NVIC satÄ±rlarÄ±nda listelenmemiÅŸ; `stm32f4xx_it.c`'de handler'larÄ±
+vardÄ±r; **NVIC enable `main.c:204-217,229-231` USER CODE 2'de kodla aÃ§Ä±lÄ±r**.)
 
-| IRQ | `stm32f4xx_it.c` satırı | Handler davranışı |
+| IRQ | `stm32f4xx_it.c` satÄ±rÄ± | Handler davranÄ±ÅŸÄ± |
 |---|---|---|
 | DMA1_Stream0 | 216-225 | `HAL_DMA_IRQHandler(&hdma_spi3_rx)` |
 | DMA1_Stream5 | 230-239 | `HAL_DMA_IRQHandler(&hdma_usart2_rx)` |
 | DMA1_Stream6 | 244-253 | `HAL_DMA_IRQHandler(&hdma_usart2_tx)` |
 | DMA1_Stream7 | 328-337 | `HAL_DMA_IRQHandler(&hdma_spi3_tx)` |
 | CAN1_TX / RX0 / RX1 / SCE | 258-309 | `HAL_CAN_IRQHandler(&hcan1)` |
-| USART2 | 314-323 | `HMI_Display_IRQHandler()` (IDLE→`UartRaw_IRQHandler`) **ve** `HAL_UART_IRQHandler(&huart2)` |
+| USART2 | 314-323 | `HMI_Display_IRQHandler()` (IDLEâ†’`UartRaw_IRQHandler`) **ve** `HAL_UART_IRQHandler(&huart2)` |
+| USART1 | 434-437 | `HAL_UART_IRQHandler(&huart1)` (LoRa IT modu) |
 | SPI3 | 342-351 | `HAL_SPI_IRQHandler(&hspi3)` |
-| I2C1/2/3 EV | 356-421 | `I2C_Drv_EV_IRQHandler(...)` **ve** `HAL_I2C_EV_IRQHandler(&hi2cX)` |
-| I2C1/2/3 ER | 370-435 | `I2C_Drv_ER_IRQHandler(...)` **ve** `HAL_I2C_ER_IRQHandler(&hi2cX)` |
-| DMA1_Stream0/6/2/3/4/7 (DMA I2C dalı) | 437-521 | `#if I2C_DRV_USE_DMA` (varsayılan 0) — `hdma_i2c*` referansları `main.h:63-70`'te `#if`'li |
+| I2C1/2/3 EV | 356-416 | `I2C_Drv_EV_IRQHandler(drv)` (yalnÄ±z; ikinci HAL Ã§aÄŸrÄ±sÄ± kaldÄ±rÄ±ldÄ±) |
+| I2C1/2/3 ER | 370-429 | `I2C_Drv_ER_IRQHandler(drv)` (yalnÄ±z; ikinci HAL Ã§aÄŸrÄ±sÄ± kaldÄ±rÄ±ldÄ±) |
+| DMA1_Stream0/6/2/3/4/7 (DMA I2C dalÄ±) | â€” | `#if I2C_DRV_USE_DMA` (varsayÄ±lan 0) â€” `I2C_Driver.c` iÃ§inde; `stm32f4xx_it.c`'de yok |
 | SysTick | 195-204 | `HAL_IncTick()` |
 
-> **Not:** `UART4_IRQHandler`, `USART1/3/6_IRQHandler`, `UART5_IRQHandler`,
-> `I2C*_EV/ER` dışındaki birçok periferik için handler `stm32f4xx_it.c`'de yoktur;
-> `.ioc`'ta da yalnız USART2 NVIC'i açıktır.
+> **Not:** `UART4_IRQHandler`, `USART3/6_IRQHandler`, `UART5_IRQHandler`
+> handler'larÄ± `stm32f4xx_it.c`'de yoktur; `.ioc`'ta da NVIC'leri kapalÄ±dÄ±r.
 
-## 7. HAL callback tanımları (çakışma analizi)
+## 7. HAL callback tanÄ±mlarÄ± (Ã§akÄ±ÅŸma analizi)
 
-| Callback | Tanım yeri | Yönlendirme |
+| Callback | TanÄ±m yeri | YÃ¶nlendirme |
 |---|---|---|
-| `HAL_CAN_RxFifo0/1MsgPending`, `HAL_CAN_TxMailboxComplete`, `HAL_CAN_Error` | `CAN_Driver.c:435-463` (weak override) | `hcan == &hcan1` kontrolü ile `can_driver_*` |
-| `HAL_UART_TxCpltCallback`, `HAL_UART_ErrorCallback` | `main.c:976-984` | Yalnız `HMI_Display_*` (içeride `huart == &huart2` kontrolü, `HMI_Display.c:367-381`) |
-| `HAL_SPI_TxRxCplt/TxCplt/RxCplt/ErrorCallback` | **Tanım yok** | `SpiRaw_*Callback` (`SPI_Driver.c:383-423`) çağrılmıyor |
-| `HAL_I2C_MasterTx/Rx`, `MemTx/Rx`, `ErrorCallback` | `I2C_Driver.c:659-752` | `s_drv_registry` üzerinden `prv_FindDrv(hi2c)` |
-| `HAL_I2C_SlaveTx/Rx`, Addr, Listen | `I2C_Driver.c:757-908` (özet) | registry üzerinden slave handle |
+| `HAL_CAN_RxFifo0/1MsgPending`, `HAL_CAN_TxMailboxComplete`, `HAL_CAN_Error` | `CAN_Driver.c:435-463` (weak override) | `hcan == &hcan1` kontrolÃ¼ ile `can_driver_*` |
+| `HAL_UART_TxCpltCallback`, `HAL_UART_RxCpltCallback`, `HAL_UART_ErrorCallback` | `main.c:1005-1020` (USER CODE 4) | `HMI_Display_*Callback` + `UartRaw_*Callback` (`huart` karÅŸÄ±laÅŸtÄ±rmasÄ±yla doÄŸru handle) |
+| `HAL_SPI_TxRxCplt/TxCplt/RxCplt/ErrorCallback` | `main.c:1022-1040` (USER CODE 4) | `SpiRaw_*Callback(&g_spi, hspi)` (`drv==NULL || hspi!=drv->hspi` guard) |
+| `HAL_I2C_MasterTx/Rx`, `MemTx/Rx`, `ErrorCallback` | `I2C_Driver.c` (IT modu: `#if !I2C_DRV_USE_DMA` blokta) | `s_drv_registry` Ã¼zerinden `prv_FindDrv(hi2c)` |
+| `HAL_I2C_SlaveTx/Rx`, Addr, Listen | `I2C_Driver.c` (IT modu: `#if !I2C_DRV_USE_DMA` blokta) | registry Ã¼zerinden slave handle |
 
-## 8. Entegrasyon bulguları (statik inceleme, hedefte doğrulanmalı)
+## 8. Entegrasyon bulgularÄ± (statik inceleme + uygulanan dÃ¼zeltmeler)
 
-Aşağıdaki maddeler **kodun mevcut hali** üzerinden çıkarılmıştır; hangisi ürün hatası
-hangisi bilinçli geçici durum olduğu kullanıcı kararıyla netleşmelidir.
-Etiket: `[DOĞRULANMALI]`.
+AÅŸaÄŸÄ±daki maddeler **kodun mevcut hali** Ã¼zerinden Ã§Ä±karÄ±lmÄ±ÅŸtÄ±r; dÃ¼zeltmeler
+uygulanmÄ±ÅŸ, kalan riskler `[DOÄRULANMALI]` ile iÅŸaretlenmiÅŸtir.
 
-1. **LoRa / UART4 hattı çalışmama riski:**
-   - `.ioc`'ta UART4 için DMA tanımı yoktur (`Dma.*` yalnız USART2 RX/TX ve SPI3
-     RX/TX, `.ioc:30-74`); NVIC'te `UART4_IRQn` yoktur (`.ioc:166-187`).
-   - `UartRaw_Init` → `prv_StartRxDma` → `HAL_UART_Receive_DMA(drv->huart, ...)`
-     (`UART_Driver.c:73`) `huart->hdmarx` NULL iken çağrılır; `prv_PullDmaToSwRx`
-     NULL kontrolü yapar (`UART_Driver.c:39`) ama `prv_StartRxDma` yapmaz.
-   - `stm32f4xx_it.c`'de `UART4_IRQHandler` yoktur; dolayısıyla `UartRaw_IRQHandler`
-     UART4 için hiç çağrılmaz, IDLE tabanlı RX boşaltma yapılmaz.
-   - `HAL_UART_TxCpltCallback` yalnız `HMI_Display_TxCpltCallback`'e gider
-     (`main.c:976-979`); `UartRaw_TxCpltCallback` UART4 handle'ı için çağrılmaz.
-     `UartRaw_Send` ilk chunk'ı `HAL_UART_Transmit_DMA` ile gönderir, `tx_busy`
-     TX tamamlanma callback'i gelmeyince true kalır (`UART_Driver.c:108-117,262-272`).
-   - Baud uyuşmazlığı: `MX_UART4_Init` 115200 (`main.c:688`), `LoRa_Com.h:16` ve
-     `docs/firmware/lora-com-protocol.md:14` 9600 bekliyor.
-   - Donanımda J13 LoRa header'ı USART1'e (PA9/PA10) bağlı, firmware UART4 (PA0/PA1)
-     kullanıyor (`docs/hardware/pinmap.md` §2 notu).
-2. **SPI3 / SD hattı:**
-   - `HAL_SPI_*` callback'lerinden `SpiRaw_*Callback`'e yönlendirme hiçbir `Core`
-     dosyasında yok (grep: yalnız `SPI_Driver.c` tanımları). Bu nedenle async SPI
-     transferleri tamamlanma callback'i almaz; `SD_Tools`'un bekleme döngüsü
-     (`SD_Tools.c:94-102`) timeout'a düşüp `SpiRaw_Abort` çağırabilir.
-   - `SD_Tools.prv_SpiXferBlocking`, okumada `tx=NULL` (`SD_Tools.c:187`), yazmada
-     `rx=NULL` (`SD_Tools.c:212`) gönderiyor; `SpiRaw_TransmitReceiveAsync` NULL tx/rx
-     kabul etmiyor (`SPI_Driver.c:87-92`).
-3. **I2C hattı:**
-   - `I2C1/2/3_EV/ER_IRQHandler` önce `I2C_Drv_EV/ER_IRQHandler` çağırıyor, o da
-     içinde `HAL_I2C_EV/ER_IRQHandler` çağırıyor (`I2C_Driver.c:565-581`); ardından
-     `stm32f4xx_it.c:361,375,...` aynı HAL handler'ı bir kez daha çağırıyor →
-     çift işleme.
-   - `I2C_DRV_USE_DMA` 1 yapılırsa `I2C_Driver.c` içindeki `#if` bloğu HAL callback
-     sembollerini yeniden tanımlıyor (`I2C_Driver.c:1008-1209`, başlık notu
-     `I2C_Driver.h:181-193`) ve `stm32f4xx_it.c:437-521` içindeki `hdma_i2c*`
-     değişkenleri `main.h:63-70` dışında tanımsız kalıyor; ayrıca `DMA1_Stream0/7`
-     handler'ları SPI3 handler'larıyla çakışıyor.
-   - I2C2 için iki handle: `main.c:202` `i2c2_drv`, `main.c:206` ise
-     `eeprom_at24_handle.i2c_drv` (içinde `I2C_Drv_Init(&dev->i2c_drv, hi2c2)`,
-     `EEPROM_AT24.c:20`). Registry slotu son kaydolan handle'ı tutar
-     (`I2C_Driver.c:43-50`), `I2C2_EV/ER` handler'ları ise EEPROM handle'ını kullanır
-     (`stm32f4xx_it.c:387,401`). `I2C_Drv_Process(&i2c2_drv)` ile EEPROM handle'ı
-     aynı `hi2c2` üzerinde paralel kuyruk/state tutabilir `[DOĞRULANMALI]`.
-   - `I2C2_EV/ER` NVIC `.ioc`'ta etkin görünmüyor (`[DOĞRULANMALI]`).
-4. **EEPROM_AT24 doğrulama akışı:** `verify_after_write=true` (`main.c:206`) ile
-   `eeprom_at24_write_page_complete` doğrulama okumasını başlatır
-   (`EEPROM_AT24.c:106-116`); okunan veri `verify_buffer[0]`'ı ezdiği için
-   `eeprom_at24_verify_complete` chunk boyutunu/offseti yanlış hesaplar
-   (`EEPROM_AT24.c:150-152`). Doğrulama başarılı olunca tekrar
-   `eeprom_at24_write_page_complete(true, dev)` çağrılır (`:159`), bu da aynı koşul
-   `verify_after_write && !is_erase_op` yüzünden yeniden verify kuyruklar
-   (`:106-111`) → ilerleme olmadan tekrar riski. Benzer şekilde erase verify
-   (`:208-218,240-259`) döngü riski taşır. `[DOĞRULANMALI]`
-5. **USART2 çift HAL işleme:** `USART2_IRQHandler` önce `HMI_Display_IRQHandler` →
-   `UartRaw_IRQHandler` (IDLE bayrağını temizler, `UART_Driver.c:255-258`), sonra
-   `HAL_UART_IRQHandler(&huart2)` çağırır (`stm32f4xx_it.c:314-323`). IDLE
-   bayrağı temizlendikten sonra HAL'ın da görmesi beklenmez; ancak aynı IRQ içinde
-   iki handler'ın çalışması dikkatle test edilmelidir `[DOĞRULANMALI]`.
-6. **FATFS zaman tabanı:** `FatFS_TimeTick()` (`fatfs.c:69-75`) hiçbir yerden
-   çağrılmıyor (grep: yalnız tanım); `g_boot_seconds` ilerlemez, `get_fattime()`
-   (`fatfs.c:46-66`) sabit 2026-01-01 + 0 saniye döndürür `[DOĞRULANMALI]`.
-7. **SD_Logger bağlı değil:** `SD_Logger_Init/Write/Close` (`SD_Logger.c:29-67`)
-   `main.c`'den çağrılmıyor; `MX_FATFS_Init` sadece `USER_Driver`'ı bağlar
-   (`fatfs.c:31-39`).
-8. **Demolar:** `main.c:245-250` her 100 ms sabit telemetri yollar; gerçek ölçüm
-   kaynağı yoktur. `main.c` içinde ADC okuması, LED/buton/röle kullanımı yoktur
-   (`MX_GPIO_Init` pinleri yapılandırır: `main.c:900-954`).
+1. **LoRa / USART1 IT modu Ã§alÄ±ÅŸÄ±yor (Ã§Ã¶zÃ¼ldÃ¼):**
+   - LoRa modÃ¼lÃ¼ **USART1** (PA9 TX / PA10 RX, J13.4/J13.5) Ã¼zerindedir; UART4 (PA0/PA1,
+     J4) ayrÄ± bir konnektÃ¶rdÃ¼r ve LoRa iÃ§in kullanÄ±lmÄ±yor.
+   - `.ioc`'ta USART1 DMA yok â†’ `UartRaw_Init` `prv_StartRxIt()` ile
+     `HAL_UART_Receive_IT` baÅŸlatÄ±r (`UART_Driver.c:92-100`). Her RX byte callback'te
+     ring'e push + yeniden arm.
+   - `stm32f4xx_it.c:434-437` `USART1_IRQHandler` â†’ `HAL_UART_IRQHandler(&huart1)`;
+     NVIC `main.c:230` etkinleÅŸtirildi.
+   - Callback yÃ¶nlendirmesi `main.c:1005-1020`: `HAL_UART_TxCpltCallback`,
+     `HAL_UART_RxCpltCallback`, `HAL_UART_ErrorCallback` hem `HMI_Display` hem
+     `UartRaw` callback'lerine; `huart` karÅŸÄ±laÅŸtÄ±rmasÄ±yla doÄŸru handle.
+   - Baud 9600: `main.c:224-228` `huart1.Init.BaudRate=9600U` + `HAL_UART_Init(&huart1)`
+     (CubeMX default 115200 ezildi); E22 `E22_Configure` REG0 = 0x62 (9600 8N1).
+     GerÃ§ek E22 config uyumu donanÄ±mda `[DOÄRULANMALI]`.
+
+2. **SPI3 / SD hattÄ± callback yÃ¶nlendirmesi + dummy tampon (Ã§Ã¶zÃ¼ldÃ¼):**
+   - `main.c:1022-1040` `HAL_SPI_TxRxCplt/TxCplt/RxCplt/ErrorCallback` â†’
+     `SpiRaw_*Callback(&g_spi, hspi)`. `g_spi` `user_diskio.c:40` global (extern).
+   - `SD_Tools.c:38-42` static dummy tamponlar `s_spi_dummy_tx[514]`,
+     `s_spi_dummy_rx[514]`. `prv_SpiXferBlocking` iÃ§inde `tx=NULL` â†’ 0xFF dummy TX,
+     `rx=NULL` â†’ dummy RX yÃ¶nlendirilir; `len > 514` kontrolÃ¼.
+
+3. **I2C Ã§ift HAL IRQ Ã§aÄŸrÄ±sÄ± + tek I2C2 handle + NVIC enable (Ã§Ã¶zÃ¼ldÃ¼):**
+   - `stm32f4xx_it.c:356-429` I2C1/2/3 EV/ER handler'larÄ± **yalnÄ±z**
+     `I2C_Drv_EV/ER_IRQHandler(drv)` Ã§aÄŸÄ±rÄ±r; ikinci `HAL_I2C_EV/ER_IRQHandler`
+     Ã§aÄŸrÄ±larÄ± kaldÄ±rÄ±ldÄ±.
+   - `i2c2_drv` kaldÄ±rÄ±ldÄ±; I2C2'nin tek handle'Ä± `eeprom_at24_handle.i2c_drv`.
+     `main.c` ana dÃ¶ngÃ¼sÃ¼nde `EEPROM_AT24_Process` Ã§aÄŸrÄ±lÄ±r.
+   - `main.c:204-217` I2C1/2/3 EVENT+ERROR IRQ'larÄ± `HAL_NVIC_SetPriority` +
+     `HAL_NVIC_EnableIRQ` ile etkinleÅŸtirildi (`.ioc`'ta yok; kodda aÃ§Ä±lÄ±r).
+
+4. **EEPROM_AT24 doÄŸrulama akÄ±ÅŸÄ± + WP okuma (Ã§Ã¶zÃ¼ldÃ¼):**
+   - `EEPROM_AT24.h:44-45` `verify_len` + `verify_phase` eklendi; `verify_buffer[0]`
+     artÄ±k veri tamponu, parÃ§a uzunluÄŸu `verify_len`'de ayrÄ±.
+   - `write_page_complete`/`erase_page_complete` `verify_phase=true` iken doÄŸrulama
+     dalÄ±na girmez (dÃ¶ngÃ¼ korumasÄ±). `verify_complete` callback'i `verify_phase=false`
+     yapÄ±p zinciri devam ettirir.
+   - `EEPROM_AT24_Read` WP kontrolÃ¼ kaldÄ±rÄ±ldÄ± (`EEPROM_AT24.c:80`); "Read WP'den
+     baÄŸÄ±msÄ±zdÄ±r" yorumu ile uyumlu.
+
+5. **USART2 Ã§ift handler:** `USART2_IRQHandler` Ã¶nce `HMI_Display_IRQHandler` â†’
+   `UartRaw_IRQHandler` (IDLE temizle + pull), sonra `HAL_UART_IRQHandler(&huart2)`
+   (`stm32f4xx_it.c:314-323`). Her iki callback da `UartRaw_*Callback` Ã§aÄŸÄ±rÄ±r;
+   `HMI_Display` kendi `s_uart` handle'Ä±nÄ±, `LoRa` kendi `uart_raw` handle'Ä±nÄ±
+   kullanÄ±r; `huart` karÅŸÄ±laÅŸtÄ±rmasÄ± ile doÄŸru handle iÅŸlenir.
+
+6. **FATFS zaman tabanÄ± (Ã§Ã¶zÃ¼ldÃ¼):**
+   - `FatFS_TimeTick()` `main.c:265` ana dÃ¶ngÃ¼sÃ¼ne eklendi; `g_boot_seconds`
+     `HAL_GetTick()`'ten 1 saniyede bir artar (`fatfs.c:100-106`).
+   - `get_fattime()` gerÃ§ek takvim (yÄ±l/ay/gÃ¼n/saat/dakika/saniye, artÄ±k yÄ±l
+     destekli) dÃ¶ndÃ¼rÃ¼r (`fatfs.c:48-96`).
+
+7. **SD_Logger baÄŸlÄ± deÄŸil (aÃ§Ä±k durum):** `SD_Logger_Init/Write/Close`
+   `main.c`'den Ã§aÄŸrÄ±lmÄ±yor; `MX_FATFS_Init` sadece `USER_Driver`'Ä± baÄŸlar.
+   Entegrasyon kararÄ± henÃ¼z verilmedi; dokÃ¼mantasyonda aÃ§Ä±k durum olarak iÅŸaretli.
+
+8. **Demolar:** `main.c:274-279` her 100 ms sabit telemetri yollar; gerÃ§ek Ã¶lÃ§Ã¼m
+   kaynaÄŸÄ± yoktur. ADC/LED/buton/rÃ¶le kullanÄ±mÄ± yoktur.
+
 9. **DMA/I2C `.ioc` uyumu:** `.ioc`'ta I2C DMA yok ve `I2C_DRV_USE_DMA=0`
-   (`I2C_Driver.h:12-14`); IT modu kullanılır.
+   (`I2C_Driver.h:12-14`); IT modu kullanÄ±lÄ±r. DMA derleme dalÄ± (`#if
+   I2C_DRV_USE_DMA` bloklarÄ±) callback Ã§akÄ±ÅŸmalarÄ± ve tanÄ±msÄ±z DMA handle'larÄ±
+   nedeniyle **desteklenmiyor**; belgelerde IT modu baz alÄ±nÄ±r.
 
-## 9. Açık Sorular
+## 9. AÃ§Ä±k Sorular (KullanÄ±cÄ± kararlarÄ±yla Ã§Ã¶zÃ¼ldÃ¼ â€” 2026-12-17)
 
-1. LoRa modülü hangi UART'a bağlanacak: UART4 (J4) mı, USART1 (J13) mi? Buna göre
-   `.ioc`'ta DMA/NVIC ve `main.c` yönlendirmesi (IDLE, TX cplt, error) güncellenecek.
-2. UART baud hızı 9600 mı 115200 mü? E22 modül register konfigürasyonu (reg0=0x62)
-   ile UART baud'u arasındaki ilişki `[DOĞRULANMALI]`.
-3. `SD_Tools`/`SpiRaw` async tamamlanma callback'leri `main.c`'de
-   `HAL_SPI_*` callback'lerine yönlendirilecek mi?
-4. I2C2 için tek handle kullanımı (EEPROM ile paylaşım) mı, ayrı kullanım mı?
-5. EEPROM `verify_after_write` ve erase doğrulama akışı düzeltilmeden mi test
-   edilecek?
-6. `FatFS_TimeTick` çağrısı nereye eklenecek; RTC kullanılacak mı yoksa boot-relatif
-   sayaç mı?
-7. `PC13 INT_LED`, `PD10 LORA_AUX` yönü ve ADC konnektör etiketleri donanım revizyonu
-   ile teyit edilmeli.
+1. **PC13 INT_LED** netlist'te baÄŸsÄ±z; ileride LED eklenecek, ÅŸu an boÅŸ bÄ±rakÄ±ldÄ±.
+2. **PD10 LORA_AUX** `GPIO_Input` olarak deÄŸiÅŸtirildi (E22 busy Ã§Ä±kÄ±ÅŸÄ± okunacak);
+   `.ioc` + `main.c` gÃ¼ncellenecek (CubeMX regenerasyonunda).
+3. **ADC konnektÃ¶r etiketleri** (J14/J16/J18) `.ioc` kanallarÄ± (IN10/IN11/IN12)
+   ile pinmap uyuÅŸuyor; BOM etiketi farkÄ± cosmetic.
+4. **EEPROM WP pini** GND'ye Ã§ekili â€” yazma korumasÄ± **pasif**; `InitWithWP`
+   kullanÄ±lmayacak, `EEPROM_AT24_IsWriteProtected` her zaman `false` dÃ¶necek.
+5. **SD kart** hedef: klasik micro SD (SDHC); CSD `SD_Init` sÄ±rasÄ±nda parse
+   edilip `SD_GetInfo()` ile teyit edilecek.
+6. **E22 9600 8N1 config** (`REG0=0x62`) donanÄ±mda onaylandÄ±.
+7. **SPI3 10.5 MHz** veri hÄ±zÄ± SD kart ile Ã§alÄ±ÅŸÄ±rken osiloskop ile doÄŸrulanacak.
+8. `SD_Logger` entegrasyonu ertelendi; driver/katmanlar tamamlandÄ±ktan sonra
+   `main.c`'ye eklenecek (log stratejisi: boot/periyodik/hata).

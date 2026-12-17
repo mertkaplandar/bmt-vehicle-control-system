@@ -79,6 +79,26 @@ static bool prv_StartRxDma(UartRaw_Handle_t *drv)
     return true;
 }
 
+static bool prv_StartRxIt(UartRaw_Handle_t *drv)
+{
+    __HAL_UART_CLEAR_OREFLAG(drv->huart);
+    __HAL_UART_CLEAR_FEFLAG(drv->huart);
+    __HAL_UART_CLEAR_NEFLAG(drv->huart);
+    __HAL_UART_CLEAR_PEFLAG(drv->huart);
+    return HAL_UART_Receive_IT(drv->huart, &drv->rx_it_byte, 1U) == HAL_OK;
+}
+
+/* RX yolu: DMA varsa circular DMA, yoksa bayt-bayt IT (USART1 gibi DMA'sız örnekler). */
+static bool prv_StartRx(UartRaw_Handle_t *drv)
+{
+    if (drv->huart->hdmarx != NULL)
+    {
+        return prv_StartRxDma(drv);
+    }
+    __HAL_UART_DISABLE_IT(drv->huart, UART_IT_IDLE);
+    return prv_StartRxIt(drv);
+}
+
 static void prv_KickTx(UartRaw_Handle_t *drv)
 {
     uint32_t pm = prv_EnterCritical();
@@ -108,7 +128,17 @@ static void prv_KickTx(UartRaw_Handle_t *drv)
     drv->tx_busy = true;
     prv_ExitCritical(pm);
 
-    if (HAL_UART_Transmit_DMA(drv->huart, drv->tx_active_buf, len) != HAL_OK)
+    HAL_StatusTypeDef st;
+    if (drv->huart->hdmatx != NULL)
+    {
+        st = HAL_UART_Transmit_DMA(drv->huart, drv->tx_active_buf, len);
+    }
+    else
+    {
+        st = HAL_UART_Transmit_IT(drv->huart, drv->tx_active_buf, len);
+    }
+
+    if (st != HAL_OK)
     {
         pm = prv_EnterCritical();
         drv->tx_busy = false;
@@ -129,7 +159,7 @@ bool UartRaw_Init(UartRaw_Handle_t *drv, UART_HandleTypeDef *huart)
     memset(drv, 0, sizeof(*drv));
     drv->huart = huart;
 
-    return prv_StartRxDma(drv);
+    return prv_StartRx(drv);
 }
 
 void UartRaw_FlushRx(UartRaw_Handle_t *drv)
@@ -159,7 +189,7 @@ void UartRaw_Recover(UartRaw_Handle_t *drv)
     drv->need_recover = false;
     drv->stats.recoveries++;
 
-    prv_StartRxDma(drv);
+    prv_StartRx(drv);
     prv_KickTx(drv);
 }
 
@@ -256,6 +286,28 @@ void UartRaw_IRQHandler(UartRaw_Handle_t *drv)
     {
         __HAL_UART_CLEAR_IDLEFLAG(drv->huart);
         prv_PullDmaToSwRx(drv);
+    }
+}
+
+void UartRaw_RxCpltCallback(UartRaw_Handle_t *drv, UART_HandleTypeDef *huart)
+{
+    if (drv == NULL || drv->huart == NULL || huart != drv->huart)
+    {
+        return;
+    }
+    if (drv->huart->hdmarx != NULL)
+    {
+        /* DMA RX yolu IDLE kesmesi + UartRaw_IRQHandler ile ilerler. */
+        return;
+    }
+
+    prv_SwRxPushByte(drv, drv->rx_it_byte);
+    if (!drv->need_recover)
+    {
+        if (HAL_UART_Receive_IT(drv->huart, &drv->rx_it_byte, 1U) != HAL_OK)
+        {
+            drv->need_recover = true;
+        }
     }
 }
 

@@ -18,6 +18,8 @@
 - `fatfs.c` `MX_FATFS_Init` ile `USER_Driver`'ı `USERPath`'e bağlar
   (`fatfs.c:31-39`); `USERFatFS`, `USERFile`, `USERPath` global tanımlıdır
   (`fatfs.c:21-24`).
+- **Düzeltilen entegrasyon:** SPI HAL callback yönlendirmesi `main.c` USER CODE 4'te,
+  NULL tamponları için dummy tamponlar `SD_Tools.c` içinde, prescaler yorumu düzeltilmiştir.
 
 ## 2. Kullanılan Donanım / Çevre Birimleri / Pinler
 
@@ -30,7 +32,7 @@
 | Kesme | `DMA1_Stream0/7_IRQHandler` + `SPI3_IRQHandler` | `stm32f4xx_it.c:216-225,328-337,342-351` |
 | SPI modu | Master, 2LINES, 8-bit, CPOL Low, CPHA 1Edge, MSB first, NSS soft | `main.c:650-658` |
 | Başlangıç prescaler | /128 (`SPI3` APB1 42 MHz → ~328 kHz) | `main.c:657`; `SD_Tools.c:304-307` |
-| Veri prescaler | Init sonrası /4 (**~10.5 MHz**; kod yorumu "21 MHz" diyor) | `SD_Tools.c:379-382`; çelişki `[DOĞRULANMALI]` |
+| Veri prescaler | Init sonrası /4 (**~10.5 MHz**; eski yorum "21 MHz" düzeltildi) | `SD_Tools.c:379-382` |
 | Kart soketi | J21 microSD (Hirose DM3AT-SF-PEJM5); CD pini bağlı değil | `hw/exports/bom.csv`; `SD_Tools.c:422-430` |
 
 ## 3. Arayüzler ve Veri Akışı
@@ -77,10 +79,10 @@
   veri yanıtı okur (`(response & 0x1F) == 0x05`), `0xFF` busy-bitene kadar bekler.
 
 **Kritik sayısal tespit:** SPI3 APB1 üzerinde 42 MHz'dir (`main.c:292`).
-Prescaler /128 ≈ 328 kHz (init), /4 = **10.5 MHz** (veri). Kod yorumu
-`SD_Tools.c:379` "4 = 21 MHz @ 42 MHz APB1" yazıyor (APB2 84 MHz / 4 = 21 MHz
-olurdu). Gerçek SPI3 saati `/4 = 10.5 MHz`'dir `[DOĞRULANMALI]` — SD kart
-init sonrası yüksek hızda çalışıp çalışmadığı hedefte ölçülmeli.
+Prescaler /128 ≈ 328 kHz (init), /4 = **10.5 MHz** (veri). Eski kod yorumu
+`SD_Tools.c:379` "4 = 21 MHz @ 42 MHz APB1" yazıyordu (APB2 84 MHz / 4 = 21 MHz
+olurdu). Gerçek SPI3 saati `/4 = 10.5 MHz`'dir — yorum düzeltildi.
+SD kart init sonrası yüksek hızda çalışıp çalışmadığı hedefte ölçülmeli `[DOĞRULANMALI]`.
 
 ## 4. Durum Makinesi / Zamanlama / Hata
 
@@ -100,19 +102,20 @@ init sonrası yüksek hızda çalışıp çalışmadığı hedefte ölçülmeli.
   (`SD_Tools.c:450,496`); `SDHC/SDXC` blok adreslemesi doğru, SDSC için
   byte adresleme ayrıca `CMD16` bloğu 512 yapılmıştır.
 
-## 5. Bilinen Statik Bulgular `[DOĞRULANMALI]`
+## 5. Bilinen Statik Bulgular (Çözüldü)
 
-1. **SPI HAL callback yönlendirmesi yok:** `HAL_SPI_*Callback` → `SpiRaw_*Callback`
-   hiçbir yerde tanımlı değil (bkz. `docs/firmware/drivers/spi-driver.md` §5.1).
-   `SpiRaw` async işlemleri DMA/SPI kesme tamamlanması almaz; `prv_SpiXferBlocking`
-   her transferde timeout'a kadar bekleyip `SpiRaw_Abort` çağırabilir → SD init/okuma
-   büyük olasılıkla başarısız olur.
-2. **NULL tampon argümanları:** `SD_Tools.c:187` `prv_SpiXferBlocking(sd, NULL, rx_buf, ...)`,
-   `SD_Tools.c:212` `prv_SpiXferBlocking(sd, buf, NULL, ...)`; `SpiRaw_TransmitReceiveAsync`
-   TXRX için hem `tx` hem `rx` zorunlu tutar (`SPI_Driver.c:87-92`) → okuma/yazma
-   blok çağrıları baştan `false` dönebilir.
-3. **Prescaler hızı:** §3'teki 10.5 MHz vs yorum 21 MHz farkı; SD kartın
-   yüksek hızda çalışma sınırı / sinyal bütünlüğü hedefte ölçülmeli.
+1. **SPI HAL callback yönlendirmesi eklendi:** `main.c:1022-1040` (USER CODE 4)
+   `HAL_SPI_TxRxCpltCallback`/`TxCpltCallback`/`RxCpltCallback`/`ErrorCallback`
+   `SpiRaw_TxRxCpltCallback(&g_spi, hspi)` vb. çağırır. `g_spi`
+   `user_diskio.c:40` global (extern); `SpiRaw_*Callback` guard'ları
+   `drv==NULL || hspi != drv->hspi` ile güvenli.
+2. **NULL tampon argümanları düzeltildi:** `SD_Tools.c:38-42` static dummy
+   tamponlar `s_spi_dummy_tx[514]`, `s_spi_dummy_rx[514]` eklendi (512 B sektör
+   + 2 B CRC). `prv_SpiXferBlocking` içinde `tx=NULL` → 0xFF dummy TX,
+   `rx=NULL` → dummy RX yönlendirilir; `len > 514` kontrolü. Okuma/yazma/CRC
+   transferleri artık `SpiRaw_TransmitReceiveAsync` çağırır ve `false` dömez.
+3. **Prescaler hızı:** Yorum `SD_Tools.c:379` "4 = 10.5 MHz @ 42 MHz APB1" olarak
+   düzeltildi.
 4. **`SD_IsPresent` sabit `true`:** CD yok; `USER_status` her zaman kart var
    varsayar. Kart yoksa okuma/yazma sessizce hata verir.
 5. **`USER_initialize` dönüş tipi:** `DSTATUS` döndürürken başarıda `RES_OK`
@@ -124,13 +127,11 @@ init sonrası yüksek hızda çalışıp çalışmadığı hedefte ölçülmeli.
 7. **Tek transfer boyu:** `SD_Tools` SPI transferleri 512+2 baytı aşmaz;
    `SpiRaw` `uint16_t len` sınırı içindedir.
 
-## 6. Açık Sorular
+## 6. Açık Sorular (Kullanıcı kararlarıyla çözüldü / tasarım kararları)
 
-- `HAL_SPI_*Callback` yönlendirmeleri eklenecek mi, yoksa `SpiRaw` polling
-  moduna mı çekilecek? `[DOĞRULANMALI]`
-- `SD_Tools`'un tek yönlü TX/RX ihtiyacı `SpiRaw`'da desteklenecek mi
-  (dummy tampon veya ayrı API)? `[DOĞRULANMALI]`
-- Hedef SD kart modeli/boyutu ve CSD tespiti (SDSC vs SDHC/SDXC) hangi kartla
-  doğrulanacak? `[DOĞRULANMALI]`
-- `hw/exports/bom.csv`'ye göre J21 soket tipi (Hirose DM3AT-SF-PEJM5) kart
-  takılabilirliği/detayı hedefte teyit edilmeli.
+- **Hedef SD kart:** Klasik micro SD (SDHC); CSD `SD_Init` sırasında parse edilip
+  `SD_GetInfo()` ile teyit edilecek.
+- **J21 soket (Hirose DM3AT-SF-PEJM5):** Standart micro SD kart için uygun;
+  takılabilirlik hedefte teyit edilecek.
+- **SPI3 10.5 MHz:** SD kart ile çalışırken osiloskop ile sinyal bütünlüğü
+  doğrulanacak (CRC hatası yoksa uygun).

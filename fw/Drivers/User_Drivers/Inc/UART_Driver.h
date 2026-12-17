@@ -29,6 +29,8 @@ typedef struct
     /* DMA RX Circular Buffer */
     uint8_t dma_rx_buf[UART_RAW_DMA_RX_SIZE];
     uint16_t dma_last_idx;
+    /* DMA yoksa kesme (IT) tabanlı RX için tek bayt tamponu */
+    uint8_t rx_it_byte;
 
     /* Yazılımsal RX Ring Buffer (Ham Bayt Akışı) */
     uint8_t sw_rx_buf[UART_RAW_SW_RX_SIZE];
@@ -62,6 +64,7 @@ bool     UartRaw_Send(UartRaw_Handle_t *drv, const uint8_t *data, uint16_t len);
 
 /* Kesme ve HAL Callback Bağlantıları */
 void UartRaw_IRQHandler(UartRaw_Handle_t *drv);
+void UartRaw_RxCpltCallback(UartRaw_Handle_t *drv, UART_HandleTypeDef *huart);
 void UartRaw_TxCpltCallback(UartRaw_Handle_t *drv, UART_HandleTypeDef *huart);
 void UartRaw_ErrorCallback(UartRaw_Handle_t *drv, UART_HandleTypeDef *huart);
 

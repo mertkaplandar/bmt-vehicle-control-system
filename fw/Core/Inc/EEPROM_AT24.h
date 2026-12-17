@@ -41,6 +41,8 @@ typedef struct {
     EEPROM_AT24_Callback_t user_callback;
     void *user_arg;
     uint8_t verify_buffer[EEPROM_AT24_PAGE_SIZE];
+    uint16_t verify_len;       /* doğrulanan parça uzunluğu (verify_buffer[0]'dan ayrı) */
+    bool verify_phase;         /* doğrulama okuması sürüyor / döngü koruması */
     bool is_erase_op;
 } EEPROM_AT24_Handle_t;
 

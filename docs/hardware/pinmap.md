@@ -19,7 +19,7 @@
 | 4 | PE5 | `USER_BUTTON_1` (GPIO_Output) | `/PE5_USER_BUTTON_1` → SW2.1, R31.1, C36.2 | — (main.h:80-81) |
 | 5 | PE6 | `USER_BUTTON_2` (GPIO_Output) | `/PE6_USER_BUTTON_2` → SW3.1, R32.1, C37.2 | — (main.h:82-83) |
 | 6 | VBAT | VBAT | `/VBAT` → C5.1, R2.2 | — |
-| 7 | PC13 | `INT_LED` (GPIO_Output) | **`unconnected-(U1-PC13-Pad7)`** | main.h:84-85 tanımlı; donanımda bağlı değil `[DOĞRULANMALI]` |
+| 7 | PC13 | `INT_LED` (GPIO_Output) | **`unconnected-(U1-PC13-Pad7)`** | main.h:84-85 tanımlı; **ileride LED eklenecek, şu an boş** |
 | 8-9 | PC14/PC15 | LSE (OSC32_IN/OUT) | Y1 + C16/C17 | — |
 | 10,20,27,74,99 | VSS | GND | GND | — |
 | 11,19,28,50,75,100 | VDD | VDD | VDD | — |
@@ -27,8 +27,8 @@
 | 14 | NRST | NRST | `/NRST` → J1.5, SW1.1, R11.1, C20.2 | — |
 | 15-17 | PC0/PC1/PC2 | ADC1_IN10 / ADC2_IN11 / ADC3_IN12 | R26→J14.3, R27→J16.3, R28.2→J18.3 | `MX_ADC1/2/3_Init` (`main.c:177-179`) |
 | 18 | PC3 | — | unconnected | — |
-| 21 | PA0 | UART4_TX (Asynchronous) | `/PA0_UART4_TX` → J4.3 | LoRa `huart4` (`main.c:185,209-219`) |
-| 22 | PA1 | UART4_RX (Asynchronous) | `/PA1_UART4_RX` → J4.4 | LoRa `huart4` |
+| 21 | PA0 | UART4_TX (Asynchronous) | `/PA0_UART4_TX` → J4.3 | **UART4 ayrı konnektör (J4); LoRa'da kullanılmıyor** |
+| 22 | PA1 | UART4_RX (Asynchronous) | `/PA1_UART4_RX` → J4.4 | **UART4 ayrı konnektör (J4); LoRa'da kullanılmıyor** |
 | 23 | PA2 | USART2_TX | `/PA2_USART2_TX` → J2.3 | HMI TX (`main.c:194`) |
 | 24 | PA3 | USART2_RX | `/PA3_USART2_RX` → J2.4 | HMI RX |
 | 29 | PA4 | SPI1_NSS | `/PA4_SPI1_NSS` → J6.6 | `MX_SPI1_Init` (`main.c:183`) |
@@ -55,8 +55,8 @@
 | 65 | PC8 | — | unconnected | — |
 | 66 | PC9 | I2C3_SDA | `/PC9_I2C3_SDA` → J11.4 | I2C3 (`hi2c3`) |
 | 67 | PA8 | I2C3_SCL | `/PA8_I2C3_SCL` → J11.3 | I2C3 |
-| 68 | PA9 | USART1_TX | `/PA9_USART1_TX` → J13.5 | `MX_USART1_UART_Init` (`main.c:187`) |
-| 69 | PA10 | USART1_RX | `/PA10_USART1_RX` → J13.4 | USART1 |
+| 68 | PA9 | USART1_TX | `/PA9_USART1_TX` → J13.5 | **LoRa USART1 TX** `main.c:222-240` `UartRaw_Init(&uart_raw, &huart1)` |
+| 69 | PA10 | USART1_RX | `/PA10_USART1_RX` → J13.4 | **LoRa USART1 RX** IT modu (DMA yok), 9600 8N1 |
 | 70 | PA11 | CAN1_RX | `/PA11_CAN1_RX` → U4.4 (TJA1051T-3) | CAN1 `hcan1` (`main.c:180,197`) |
 | 71 | PA12 | CAN1_TX | `/PA12_CAN1_TX` → U4.1 | CAN1 |
 | 72 | PA13 | SWDIO | `/PA13_SWDIO` → J1.4 | SWD |
@@ -77,7 +77,7 @@
 > **Not (ADC kanal etiketleri):** KiCad konnektör değerleri `ADC1_IN0`, `ADC2_IN0`,
 > `ADC3_IN0` (`bom.csv:36,38,40`) iken `.ioc` kanalları `IN10`, `IN11`, `IN12`'dir
 > (`fw/BMT_Hidrocar_AKS_STM32F407VGT6.ioc:2,9,15`). Fiziksel pin bağlantısı netlist'te
-> PC0/PC1/PC2 üzerindedir; etiket adları uyuşmuyor `[DOĞRULANMALI]`.
+> PC0/PC1/PC2 üzerindedir; **pinmap `.ioc` ile uyuşuyor, BOM etiketi farkı cosmetic**.
 
 ## 2. Konnektörler ve Arayüzler
 
@@ -104,27 +104,18 @@
 
 > **J13 notu:** LoRa modül konnektörü 7 pinlidir; besleme pini (pin2) doğrudan VDD
 > değil, `Net-(J13-Pin_2)` (C23-C26, L2 üzerinden) hattına bağlıdır. `J13.4/J13.5`
-> USART1 pinlerine bağlıdır; firmware ise LoRa'yı UART4 (`huart4`, PA0/PA1, J4) ile
-> sürer (`main.c:209-219`). Bu bağlantı farkı hedef donanımda doğrulanmalıdır
-> `[DOĞRULANMALI]`.
+> USART1 pinlerine bağlıdır; **firmware LoRa'yı USART1 (`huart1`, PA9/PA10) ile
+> sürüyor** (`main.c:222-240`). UART4 (PA0/PA1, J4) ayrı konnektördür.
 
 ## 3. Açık Sorular / Doğrulanacaklar
 
 - `PC13 INT_LED` `.ioc`'ta çıkış olarak tanımlı, `main.h:84-85`'te makro var; ancak
-  KiCad netlist'te U1 pin 7 `unconnected` görünüyor. Şema/PCB'de LED bağlantısı
-  olup olmadığı `[DOĞRULANMALI]`.
-- `PD10 LORA_AUX` `.ioc`/`main.h`'de **GPIO_Output** olarak yapılandırılmış
-  (`main.c:945-949`); E22 AUX genellikle modül çıkışıdır (input). Yön uyumsuzluğu
-  `[DOĞRULANMALI]`.
-- LoRa modülünün hangi UART'a bağlanacağı: J13 → USART1 (PA9/PA10) mı, UART4
-  (J4, PA0/PA1) mı? Firmware `huart4` kullanıyor; `LoRa_Com.h:14-16` yorumu ve
-  `docs/firmware/lora-com-protocol.md:14` 9600 baud, DMA RX circular + IDLE IRQ
-  bekliyor; `.ioc`'ta UART4 için DMA/NVIC yok, baud 115200 (`main.c:688`).
-  `[DOĞRULANMALI]`.
+  KiCad netlist'te U1 pin 7 `unconnected` görünüyor. **İleride LED eklenecek; şu an boş.**
+- `PD10 LORA_AUX` **`GPIO_Input` olarak değiştirildi** (E22 busy çıkışı okunacak);
+  `.ioc` + `main.h` CubeMX regenerasyonunda güncellenecek.
+- LoRa modülü **J13 → USART1 (PA9/PA10)** bağlı; UART4 (J4, PA0/PA1) ayrı konnektördür.
+  Firmware USART1 IT modunda (9600 8N1, DMA yok) çalışıyor.
 - `PA15` aynı anda hem SPI3_NSS (`.ioc:202`) hem de SD kart CS (`main.h:101-103`)
   olarak kullanılıyor; `MX_SPI3_Init` `NSS=SOFT` seçmiş (`main.c:656`), bu nedenle
-  yazılımsal CS olarak kullanımı tutarlıdır. Yine de `PA15`'in `.ioc`'ta
-  `SPI3_NSS` sinyaliyle işaretli olması nedeniyle CubeMX yeniden üretiminde
-  `GPIO_Output` davranışı kontrol edilmelidir `[DOĞRULANMALI]`.
-- USART1 (J13.4/5) ve UART4 (J4) pinleri donanımda ayrı ayrı dışarı alınmış;
-  hangisinin E22 modülüne fiziksel olarak lehimlendiği `[DOĞRULANMALI]`.
+  yazılımsal CS olarak kullanımı tutarlıdır. CubeMX regenerasyonunda `GPIO_Output`
+  davranışı korunmalıdır.

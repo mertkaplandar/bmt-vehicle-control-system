@@ -26,6 +26,7 @@
 #include "CAN_Router.h"
 #include "I2C_Driver.h"
 #include "EEPROM_AT24.h"
+#include "SD_Tools.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -94,11 +95,13 @@ static const CAN_Device_t router_devices[] =
 
 /* I2C Driver Handles */
 I2C_DrvHandle_t i2c1_drv;
-I2C_DrvHandle_t i2c2_drv;
 I2C_DrvHandle_t i2c3_drv;
 
-/* EEPROM AT24 Handle */
+/* EEPROM AT24 Handle (I2C2'nin tek I2C_Drv handle'ı: eeprom_at24_handle.i2c_drv) */
 EEPROM_AT24_Handle_t eeprom_at24_handle;
+
+/* SD kartın SPI_Driver handle'ı (user_diskio.c) — HAL SPI callback yönlendirmesi için */
+extern SpiRaw_Handle_t g_spi;
 
 /* LoRa E22 Driver Handles */
 #include "LoRa_Com.h"
@@ -197,18 +200,44 @@ int main(void)
   (void)can_driver_init(&hcan1);
   CAN_Router_Init(router_devices, (uint8_t)(sizeof(router_devices) / sizeof(router_devices[0])));
 
-  /* I2C Driver Initialization */
+  /* I2C Driver Initialization (.ioc'te I2C NVIC yok; kesme (IT) modu için burada açılır) */
+  HAL_NVIC_SetPriority(I2C1_EV_IRQn, 1U, 0U);
+  HAL_NVIC_EnableIRQ(I2C1_EV_IRQn);
+  HAL_NVIC_SetPriority(I2C1_ER_IRQn, 1U, 0U);
+  HAL_NVIC_EnableIRQ(I2C1_ER_IRQn);
+  HAL_NVIC_SetPriority(I2C2_EV_IRQn, 1U, 0U);
+  HAL_NVIC_EnableIRQ(I2C2_EV_IRQn);
+  HAL_NVIC_SetPriority(I2C2_ER_IRQn, 1U, 0U);
+  HAL_NVIC_EnableIRQ(I2C2_ER_IRQn);
+  HAL_NVIC_SetPriority(I2C3_EV_IRQn, 1U, 0U);
+  HAL_NVIC_EnableIRQ(I2C3_EV_IRQn);
+  HAL_NVIC_SetPriority(I2C3_ER_IRQn, 1U, 0U);
+  HAL_NVIC_EnableIRQ(I2C3_ER_IRQn);
   (void)I2C_Drv_Init(&i2c1_drv, &hi2c1);
-  (void)I2C_Drv_Init(&i2c2_drv, &hi2c2);
   (void)I2C_Drv_Init(&i2c3_drv, &hi2c3);
 
-  /* EEPROM AT24 Driver Initialization */
+  /* EEPROM AT24 Driver Initialization (I2C2) */
   (void)EEPROM_AT24_Init(&eeprom_at24_handle, &hi2c2, true);
 
-  /* LoRa E22 Driver Initialization (UART4 with DMA RX Circular + IDLE IRQ) */
-  UartRaw_Init(&uart_raw, &huart4);
+  /* LoRa E22 Driver Initialization (USART1: PA9 TX / PA10 RX, J13.4/J13.5) */
+  /* USART1 .ioc'te DMA'sız; UartRaw_Init DMA yoksa kesme (IT) yolunu kullanır. */
+  huart1.Init.BaudRate = 9600U; /* E22 REG0 = 0x62 (9600 8N1) */
+  if (HAL_UART_Init(&huart1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  HAL_NVIC_ClearPendingIRQ(USART1_IRQn);
+  HAL_NVIC_SetPriority(USART1_IRQn, 0U, 0U);
+  HAL_NVIC_EnableIRQ(USART1_IRQn);
+  if (!UartRaw_Init(&uart_raw, &huart1))
+  {
+    Error_Handler();
+  }
   E22_Callbacks_t cbs = {.on_heartbeat_lost=hb_lost, .on_heartbeat_restored=hb_restored, .user_ctx=&lora};
-  E22_Init(&lora, &uart_raw, LORA_M0_GPIO_Port, LORA_M0_Pin, LORA_M1_GPIO_Port, LORA_M1_Pin, &cbs);
+  if (!E22_Init(&lora, &uart_raw, LORA_M0_GPIO_Port, LORA_M0_Pin, LORA_M1_GPIO_Port, LORA_M1_Pin, &cbs))
+  {
+    Error_Handler();
+  }
   E22_SetHeartbeatTiming(&lora, 1000, 3000);
   E22_SetEncoding(&lora, E22_ENCODING_FIXED_POINT);
 
@@ -228,12 +257,12 @@ int main(void)
 
     /* I2C Driver Process */
     I2C_Drv_Process(&i2c1_drv);
-    I2C_Drv_Process(&i2c2_drv);
     I2C_Drv_Process(&i2c3_drv);
 
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    FatFS_TimeTick();
     EEPROM_AT24_Process(&eeprom_at24_handle);
     /* Test operations here */
 
@@ -921,7 +950,7 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(INT_LED_GPIO_Port, INT_LED_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOD, LORA_AUX_Pin|LORA_M0_Pin|LORA_M1_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOD, LORA_M0_Pin|LORA_M1_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pins : USER_LED_2_Pin USER_LED_3_Pin USER_LED_4_Pin USER_BUTTON_1_Pin
                            USER_BUTTON_2_Pin RELAY_1_Pin RELAY_2_Pin RELAY_3_Pin
@@ -941,8 +970,14 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(INT_LED_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : LORA_AUX_Pin LORA_M0_Pin LORA_M1_Pin */
-  GPIO_InitStruct.Pin = LORA_AUX_Pin|LORA_M0_Pin|LORA_M1_Pin;
+  /*Configure GPIO pin : PD10 */
+  GPIO_InitStruct.Pin = GPIO_PIN_10;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : LORA_M0_Pin LORA_M1_Pin */
+  GPIO_InitStruct.Pin = LORA_M0_Pin|LORA_M1_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
@@ -976,11 +1011,38 @@ static void motor_on_recovered(uint8_t dev_idx)
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
   HMI_Display_TxCpltCallback(huart);
+  UartRaw_TxCpltCallback(&uart_raw, huart);
+}
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  UartRaw_RxCpltCallback(&uart_raw, huart);
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
   HMI_Display_ErrorCallback(huart);
+  UartRaw_ErrorCallback(&uart_raw, huart);
+}
+
+void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *hspi)
+{
+  SpiRaw_TxRxCpltCallback(&g_spi, hspi);
+}
+
+void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
+{
+  SpiRaw_TxCpltCallback(&g_spi, hspi);
+}
+
+void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef *hspi)
+{
+  SpiRaw_RxCpltCallback(&g_spi, hspi);
+}
+
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
+{
+  SpiRaw_ErrorCallback(&g_spi, hspi);
 }
 /* USER CODE END 4 */
 

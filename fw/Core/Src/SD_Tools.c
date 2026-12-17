@@ -35,6 +35,12 @@
 /* Wait for data token timeout (ms) */
 #define SD_DATA_TOKEN_TIMEOUT_MS  100U
 
+/* SPI_Driver 2LINES master'da TXRX her iki tamponu da zorunlu tutar; SD bloğu
+ * 512 bayt + 2 bayt CRC olduğu için dummy tamponlar bu boyutta. */
+#define SD_SPI_DUMMY_SIZE         (SD_SECTOR_SIZE + 2U)
+static uint8_t s_spi_dummy_tx[SD_SPI_DUMMY_SIZE];
+static uint8_t s_spi_dummy_rx[SD_SPI_DUMMY_SIZE];
+
 /* Private function prototypes */
 static uint8_t prv_Crc7(const uint8_t *data, uint32_t len);
 static uint16_t prv_Crc16(const uint8_t *data, uint32_t len);
@@ -82,9 +88,26 @@ static uint16_t prv_Crc16(const uint8_t *data, uint32_t len)
 /* Blocking SPI transaction using SpiRaw async + wait */
 static bool prv_SpiXferBlocking(SD_Handle_t *sd, const uint8_t *tx, uint8_t *rx, uint16_t len, uint32_t timeout_ms)
 {
+    if (len > SD_SPI_DUMMY_SIZE)
+    {
+        return false;
+    }
+
+    const uint8_t *tx_buf = tx;
+    uint8_t *rx_buf = rx;
+    if (tx_buf == NULL)
+    {
+        memset(s_spi_dummy_tx, 0xFF, len); /* MOSI yüksek kalmalı */
+        tx_buf = s_spi_dummy_tx;
+    }
+    if (rx_buf == NULL)
+    {
+        rx_buf = s_spi_dummy_rx;
+    }
+
     SpiRaw_CsWrite(sd->spi, false); /* CS low */
 
-    bool result = SpiRaw_TransmitReceiveAsync(sd->spi, tx, rx, len, NULL);
+    bool result = SpiRaw_TransmitReceiveAsync(sd->spi, tx_buf, rx_buf, len, NULL);
 
     if (!result) {
         SpiRaw_CsWrite(sd->spi, true); /* CS high */
@@ -376,7 +399,7 @@ bool SD_Init(SD_Handle_t *sd, SpiRaw_Handle_t *spi,
         }
     }
 
-    /* Switch to fast clock (prescaler 4 = 21 MHz @ 42 MHz APB1) */
+    /* Switch to fast clock (prescaler 4 = 10.5 MHz @ 42 MHz APB1) */
     if (!SpiRaw_SetPrescaler(spi, SPI_BAUDRATEPRESCALER_4)) {
         return false;
     }

@@ -18,13 +18,14 @@
   - `SD_Logger_Close`: `f_close`, `g_log_file=NULL`, `f_mount(NULL, USERPath, 0)`
     (`SD_Logger.c:61-67`).
 - **`fatfs.c` zaman tabanı:** `get_fattime()` (FatFs dosya zaman damgası) monotonic
-  yazılımsal sayaç `g_boot_seconds`'tan tarih/saat üretir; `FatFS_TimeTick()`
-  bu sayacı `HAL_GetTick()` ile günceller (`fatfs.c:26-29,46-75`).
-  `MU_FATFS_Init` `USER_Driver`'ı bağlar (`fatfs.c:31-39`).
+  yazılımsal sayaç `g_boot_seconds`'tan **gerçek takvim** (yıl/ay/gün/saat/dakika/saniye,
+  artık yıl destekli) üretir; `FatFS_TimeTick()` bu sayacı `HAL_GetTick()` ile
+  günceller (`fatfs.c:26-29,46-96,100-106`).
+  `MX_FATFS_Init` `USER_Driver`'ı bağlar (`fatfs.c:31-39`).
+  **`FatFS_TimeTick()` `main.c:265` ana döngüsünde çağrılır.**
 
 > **Durum:** `SD_Logger_*` fonksiyonları `main.c`/`Core/Src` içinde hiçbir yerden
-> çağrılmıyor; `FatFS_TimeTick()` de çağrılmıyor (bkz. §5). Modül hazırlanmış
-> ancak demo akışına bağlanmamıştır.
+> çağrılmıyor; modül hazırlanmış ancak demo akışına bağlanmamıştır.
 
 ## 2. Kullanılan Donanım / Çevre Birimleri / Pinler
 
@@ -52,11 +53,12 @@ Kök dizini tarar; `strlen(fname)==11`, `log_` önek ve `.txt` sonek kontrolü
 1 döner. `max_num+1` 3 haneyi aşarsa `%03u` 4+ haneye genişler, tarama koşulu
 (`len==11`) bu dosyaları bir daha bulamaz `[DOĞRULANMALI]`.
 
-**Zaman damgası hesabı (`fatfs.c:46-66`):** `g_boot_seconds` saniyeye bölünür:
-`saniye = t % 86400` → saat/dakika/saniye; `gün = t / 86400`; başlangıç
-`year=2026, month=1, day=1`. `while (day > 31) { day -= 31; month++; ... }`
-ay uzunluklarını (28/30/31) hesaba katmaz; 31 günlük kaba ayda tarih kayar
-(`[DOĞRULANMALI]` — log zaman damgası doğruluğu için kabul edilir mi?).
+**Zaman damgası hesabı (`fatfs.c:48-96`):** `g_boot_seconds` saniyeye bölünür:
+`saniye = t % 86400U` → saat/dakika/saniye; `gün = t / 86400U`; başlangıç
+`year=2026, month=1, day=1`. Yıl döngüsü artık yılı hesaba katar
+(`(year % 4 == 0 && year % 100 != 0) || year % 400 == 0`); ay döngüsü
+gerçek ay uzunluklarını (şubat 28/29) kullanır. `DWORD` bit alanları
+`((year-1980)<<25)|(month<<21)|(day<<16)|(hour<<11)|(min<<5)|(sec>>1)` formatında.
 
 ## 4. Durum Makinesi / Zamanlama / Hata
 
@@ -74,30 +76,32 @@ ay uzunluklarını (28/30/31) hesaba katmaz; 31 günlük kaba ayda tarih kayar
   - Close: dosya yoksa `true`; `f_close` sonucu döner (`SD_Logger.c:61-67`).
 - **Bayrak/istatistik yoktur.**
 
-## 5. Bilinen Statik Bulgular `[DOĞRULANMALI]`
+## 5. Bilinen Statik Bulgular (Güncellenmiş)
 
 1. **`SD_Logger_*` demo akışına bağlı değil:** `main.c` ve diğer `Core/Src`
-   dosyalarında `SD_Logger_` çağrısı bulunmuyor (grep). Log dosyası oluşturulmaz.
-2. **`FatFS_TimeTick` çağrılmıyor:** `fatfs.c` dışında hiçbir çağrı yok; dosya
-   tarihleri sabit 2026-01-01 00:00:00 kalır.
-3. **31 gün sabit ay hesabı:** `get_fattime()` ay/gün taşması 31 gün üzerinden
-   yapılıyor; gerçek takvimle 1–3 gün kayabilir.
+   dosyalarında `SD_Logger_` çağrısı bulunmuyor (grep). Log dosyası oluşturulmaz;
+   entegrasyon kararı henüz verilmedi.
+2. **`FatFS_TimeTick` artık ana döngüde çağrılıyor:** `main.c:265` eklendi;
+   `g_boot_seconds` ilerler, `get_fattime()` gerçek takvim döndürür.
+3. **31 gün sabit ay hesabı düzeltildi:** `get_fattime()` artık gerçek ay uzunluklarını
+   (şubat 28/29, artık yıl) kullanır.
 4. **`f_mount(NULL, USERPath, 0)` parametreleri:** `SD_Logger_Close` mount'u
    kaldırırken `immediately=0` yani gecikmeli kaldırma kullanıyor
    (`SD_Logger.c:65`); tekrar init çağrısında davranış hedefte doğrulanmalı.
 5. **Çoklu 3 haneden büyük numara:** `log_1000.txt` gibi dosyalar taramada
-   bulunamaz.
+   bulunamaz (`prv_FindNextLogNumber` `len==11` koşulu).
 6. **FATFS konfigürasyonu:** `.ioc`'ta `_USE_LFN=3` (heap kullanımı) ve
    `_FS_EXFAT=1`; projede heap ayarı (`_Min_Heap_Size`) boyutunun LFN/exFAT
    ihtiyacına yeterliliği linker script'ten doğrulanmalı `[DOĞRULANMALI]`.
 
-## 6. Açık Sorular
+## 6. Açık Sorular (Tasarım kararları — entegrasyon ertelendi)
 
-- `SD_Logger_Init/Write/Close` nihai uygulamada nereden çağrılacak (boot,
-  periyodik log görevi, hata kaydı)? `[DOĞRULANMALI]`
-- `FatFS_TimeTick` nereden düzenli çağrılacak? RTC kullanılacak mı yoksa
-  boot-relatif yazılımsal saat yeterli mi? `[DOĞRULANMALI]`
-- Log dosyası rotasyonu/boyut limiti gerekiyor mu; `log_NNN` formatı yeterli mi?
-  `[DOĞRULANMALI]`
-- `SD_Logger_Write` her çağrıda `f_sync` yapıyor (SD karta flush); performans
-  kabul edilebilir mi? `[DOĞRULANMALI]`
+- **Entegrasyon zamanı:** Driver/katmanlar tamamlandıktan sonra `main.c`'ye eklenecek.
+  Log stratejisi: **boot** (sistem başlangıcı), **periyodik** (örn. 1 sn telemetri),
+  **hata** (fault kayıtları).
+- **Zaman kaynağı:** `FatFS_TimeTick` zaten `main.c` ana döngüsünde çağrılıyor
+  (boot-relatif yazılımsal saat); RTC kullanılmayacak.
+- **Rotasyon:** `log_NNN.txt` (3 hane) formatı yeterli; boyut limiti şimdilik yok.
+  999 dosya sonrası format genişler (`%03u` → 4+ hane).
+- **`f_sync` her yazımda:** Güvenilirlik için kabul edilebilir; performans
+  sorunu olursa batch write / periyodik sync'e çekilebilir.
